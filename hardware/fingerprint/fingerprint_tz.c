@@ -122,9 +122,12 @@ int vcs_check_state() {
     if (get_tz_state() == STATE_IDLE)
         return 1;
     if (get_tz_state() == STATE_CANCEL) {
-        tz.fp_wsm->cmd = vfmCaptureAbort;
-        tz_transact();
-        set_tz_state(STATE_IDLE);
+        // The worker returns to idle itself once the TA is closed.
+        if (!tz.capture_aborted) {
+            tz.fp_wsm->cmd = vfmCaptureAbort;
+            tz_transact();
+            tz.capture_aborted = true;
+        }
         return 1;
     }
     return 0;
@@ -333,10 +336,10 @@ void* vcs_authenticate(void* vdev) {
 out:
     sensor_uninit();
     vcs_uninit();
-    set_tz_state(STATE_IDLE);
     if (fingerindex) {
         send_authenticated_notice(vdev, fingerindex);
     }
+    set_tz_state(STATE_IDLE);
     return NULL;
 }
 
@@ -478,35 +481,44 @@ void* vcs_enroll(void* vdev) {
     tz.finger[idx].exist = true;
     send_enroll_notice(vdev, idx, 0);
 out:
-    set_tz_state(STATE_IDLE);
+    vcs_cancel_timeout();
     sensor_uninit();
     vcs_uninit();
+    set_tz_state(STATE_IDLE);
     return NULL;
 }
 
-void* vcs_timeout(void* vdev) {
-    struct timeval now;
-    struct timespec outtime;
-    int ret = 0;
-
+// Request cancellation and wake the enrollment timeout thread.
+void vcs_cancel_timeout() {
     pthread_mutex_lock(&tz.timeout.lock);
-    gettimeofday(&now, NULL);
-    outtime.tv_sec = now.tv_sec + tz.timeout.timeout;
-    outtime.tv_nsec = now.tv_usec * 1000;
-    ret = pthread_cond_timedwait(&tz.timeout.cond, &tz.timeout.lock, &outtime);
+    tz.timeout.cancelled = true;
+    pthread_cond_signal(&tz.timeout.cond);
+    pthread_mutex_unlock(&tz.timeout.lock);
+}
+
+void* vcs_timeout(void* vdev) {
+    struct timespec deadline;
+    int ret = 0;
+    bool fire;
+
+    clock_gettime(CLOCK_REALTIME, &deadline);
+    deadline.tv_sec += tz.timeout.timeout;
+    pthread_mutex_lock(&tz.timeout.lock);
+    while (!tz.timeout.cancelled && ret != ETIMEDOUT) {
+        ret = pthread_cond_timedwait(&tz.timeout.cond, &tz.timeout.lock, &deadline);
+    }
+    fire = !tz.timeout.cancelled;
     pthread_mutex_unlock(&tz.timeout.lock);
 
-    if (ret == ETIMEDOUT) {
+    if (fire) {
         ALOGI("Enroll timeout! Exit!");
         int flag = 0;
-        if (get_tz_state() != STATE_IDLE && get_tz_state() != STATE_CANCEL) {
+        if (get_tz_state() == STATE_ENROLL) {
             set_tz_state(STATE_CANCEL);
             ioctl(sensor.fd, VFSSPI_IOCTL_SET_DRDY_INT, &flag);
-            while (1) {
-                usleep(100000);
-                if (get_tz_state() == STATE_IDLE)
-                    break;
-            }
+            pthread_mutex_lock(&sensor.lock);
+            pthread_cond_broadcast(&sensor.cond);
+            pthread_mutex_unlock(&sensor.lock);
         }
         send_error_notice(vdev, FINGERPRINT_ERROR_TIMEOUT);
     }
@@ -525,17 +537,20 @@ int vcs_start_authenticate(void *vdev) {
             return -1;
         }
     set_tz_state(STATE_SCAN);
+    tz.capture_aborted = false;
     int ret = 0;
 
     sensor_init();
 
     ret = vcs_init();
     if (ret) return ret;
-    ret = pthread_create(&tz.auth_thread, NULL, vcs_authenticate, vdev);
+    ret = pthread_create(&tz.worker, NULL, vcs_authenticate, vdev);
     if (ret) {
         ALOGE("Can't create authenticate thread!!");
+        return ret;
     }
-    return ret;
+    tz.worker_running = true;
+    return 0;
 }
 
 int vcs_start_enroll(void *vdev, uint32_t timeout) {
@@ -544,6 +559,7 @@ int vcs_start_enroll(void *vdev, uint32_t timeout) {
         return -1;
     }
     set_tz_state(STATE_ENROLL);
+    tz.capture_aborted = false;
     int ret = 0;
 
     sensor_init();
@@ -552,19 +568,24 @@ int vcs_start_enroll(void *vdev, uint32_t timeout) {
     if (ret) {
         return ret;
     }
-    ret = pthread_create(&tz.enroll_thread, NULL, vcs_enroll, vdev);
+    ret = pthread_create(&tz.worker, NULL, vcs_enroll, vdev);
     if (ret) {
         ALOGE("Can't create enroll thread!!");
         return ret;
     }
+    tz.worker_running = true;
     if (timeout) {
+        pthread_attr_t attr;
         tz.timeout.timeout = timeout;
-        ret = pthread_create(&tz.timeout.timeout_thread, NULL, vcs_timeout, vdev);
-        if (ret) {
+        tz.timeout.cancelled = false;
+        pthread_attr_init(&attr);
+        pthread_attr_setdetachstate(&attr, PTHREAD_CREATE_DETACHED);
+        if (pthread_create(&tz.timeout.timeout_thread, &attr, vcs_timeout, vdev)) {
             ALOGE("Can't create timeout thread!!");
         }
+        pthread_attr_destroy(&attr);
     }
-    return ret;
+    return 0;
 }
 
 int vcs_get_enrolled_finger_num() {
@@ -724,7 +745,6 @@ int vcs_uninit() {
     vcs_init_cleanup(true, true, true);
 
     tz.init = false;
-    set_tz_state(STATE_IDLE);
     ALOGV("Closed securefp TA");
     return 0;
 }

@@ -110,12 +110,7 @@ static void sensor_signal_handler(int __unused signum) {
 static void sensor_process_signal() {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     int flag = 0;
-    if (tz.timeout.timeout_thread) {
-        pthread_mutex_lock(&tz.timeout.lock);
-        pthread_cond_signal(&tz.timeout.cond);
-        pthread_mutex_unlock(&tz.timeout.lock);
-        tz.timeout.timeout_thread = 0;
-    }
+    vcs_cancel_timeout();
     pthread_mutex_lock(&sensor.lock);
     if (get_tz_state() != STATE_IDLE && get_tz_state() != STATE_CANCEL)
         sensor.signal = true;
@@ -456,6 +451,15 @@ static void send_enumerate_notice(vcs_fingerprint_device_t* vdev, int fid, int r
     pthread_mutex_unlock(&vdev->lock);
 }
 
+// Waits for the authenticate or enroll worker to end. Never call it with
+// vdev->lock held: the worker takes that lock to send its messages.
+static void join_worker() {
+    if (tz.worker_running) {
+        pthread_join(tz.worker, NULL);
+        tz.worker_running = false;
+    }
+}
+
 /***************************************HAL function***************************************/
 
 static uint64_t fingerprint_get_auth_id(struct fingerprint_device* device) {
@@ -491,6 +495,9 @@ static int fingerprint_authenticate(struct fingerprint_device *device,
     int ret = 0;
     ALOGI("auth: op_id=%llu ",operation_id);
 
+    if (get_tz_state() == STATE_IDLE) {
+        join_worker();
+    }
     pthread_mutex_lock(&vdev->lock);
 
     vdev->op_id = operation_id;
@@ -529,6 +536,9 @@ static int fingerprint_enroll(struct fingerprint_device *device,
 
     vdev->user_id = hat->user_id;
 
+    if (get_tz_state() == STATE_IDLE) {
+        join_worker();
+    }
     pthread_mutex_lock(&vdev->lock);
 
     for (idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
@@ -583,25 +593,16 @@ static int fingerprint_cancel(struct fingerprint_device *device) {
     int ret = 0;
     int flag = 0;
 
-    if (tz.timeout.timeout_thread) {
-        pthread_mutex_lock(&tz.timeout.lock);
-        pthread_cond_signal(&tz.timeout.cond);
-        pthread_mutex_unlock(&tz.timeout.lock);
-        pthread_join(tz.timeout.timeout_thread, NULL);
-        tz.timeout.timeout_thread = 0;
-    }
+    vcs_cancel_timeout();
     if (get_tz_state() != STATE_IDLE && get_tz_state() != STATE_CANCEL) {
         set_tz_state(STATE_CANCEL);
         ioctl(sensor.fd, VFSSPI_IOCTL_SET_DRDY_INT, &flag);
         pthread_mutex_lock(&sensor.lock);
-        pthread_cond_signal(&sensor.cond);
+        pthread_cond_broadcast(&sensor.cond);
         pthread_mutex_unlock(&sensor.lock);
-        while (1) {
-            usleep(100000);
-            if (tz.state == STATE_IDLE)
-                break;
-        }
     }
+    // The worker sends its last message and closes the TA before it ends.
+    join_worker();
 
     // Not really an error, but framework expects us to send it.
     send_error_notice(vdev, FINGERPRINT_ERROR_CANCELED);
@@ -729,10 +730,8 @@ static int fingerprint_close(hw_device_t* device) {
     tz_secure_buffer_release();
     pthread_mutex_unlock(&vdev->lock);
 
+    // The sensor, TA and timeout locks are global and outlive the device.
     pthread_mutex_destroy(&vdev->lock);
-    pthread_mutex_destroy(&sensor.lock);
-    pthread_mutex_destroy(&tz.lock);
-    pthread_mutex_destroy(&tz.timeout.lock);
     free(vdev);
     vdev = NULL;
 

@@ -140,8 +140,9 @@ typedef struct trust_zone_t {
     char calibrate_data[CALIBRATE_DATA_MAX_LENGTH];
     finger_t finger[MAX_NUM_FINGERS + 1]; // Start from finger[1]
     timeout_t timeout;
-    pthread_t auth_thread;
-    pthread_t enroll_thread;
+    pthread_t worker;
+    bool worker_running;
+    bool capture_aborted;
     pthread_mutex_t lock;
     int fd_crypt_mem;
     int fd_ion;
@@ -182,6 +183,7 @@ int vcs_resume();
 int vcs_uninit();
 int vcs_init();
 int tz_transact();
+void vcs_cancel_timeout();
 int tz_secure_buffer_init();
 void tz_secure_buffer_release();
 
