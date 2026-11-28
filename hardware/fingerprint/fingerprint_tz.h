@@ -138,6 +138,7 @@ typedef struct trust_zone_t {
     char auth_session_token[AUTH_SESSION_TOKEN_LENGTH];
     int calibrate_len;
     char calibrate_data[CALIBRATE_DATA_MAX_LENGTH];
+    uint32_t capture_status;
     // The calibration flags come from this capture's vendorUpdateCalData.
     bool calibrate_flags_valid;
     // Retry mode state for the group of match_gid: rejected matches and
@@ -177,6 +178,8 @@ _Static_assert(FINGER_DATA_MAX_LENGTH <= BULK_BUFFER_LENGTH,
 #define CALIBRATION_FLAG_RENEW (1u << 0)
 /* Capture status bit that also asks for a new calibration. */
 #define CAPTURE_STATUS_RECALIBRATE (1u << 22)
+/* Capture status bit of an image that is not matched. */
+#define CAPTURE_STATUS_UNUSABLE (1u << 31)
 /* The SPI clock sensor_init() sets for operations. */
 #define SENSOR_SPI_CLOCK (4800)
 

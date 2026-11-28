@@ -324,6 +324,7 @@ int vcs_start_capture(void *vdev, time_t t) {
         send_acquired_notice(vdev, tz.fp_wsm->return_code);
         return vcs_start_capture(vdev, time(NULL));
     }
+    tz.capture_status = words[2];
     if (recalibrate) {
         if (vcs_recalibrate()) {
             return -EIO;
@@ -438,6 +439,12 @@ void* vcs_authenticate(void* vdev) {
             send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
         if (ret)
             goto out;
+        if (tz.capture_status & CAPTURE_STATUS_UNUSABLE) {
+            // Report a poor image and wait for the next swipe instead of
+            // matching it.
+            send_acquired_notice(vdev, 1);
+            continue;
+        }
         tz.fp_wsm->cmd = vfmMatchImageToTemplates;
         tz.fp_wsm->input.len = 0x14;
         tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
