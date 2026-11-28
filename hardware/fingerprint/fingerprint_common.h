@@ -59,6 +59,7 @@ typedef struct finger_t {
 
 typedef struct timeout_t {
     uint32_t timeout;
+    bool cancelled;
     pthread_t timeout_thread;
     pthread_cond_t cond;
     pthread_mutex_t lock;
