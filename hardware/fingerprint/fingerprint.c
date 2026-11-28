@@ -307,17 +307,26 @@ int db_write_to_db(void* device, bool remove, int fid) {
         ret = sqlite3_exec(vdev->db, cmd, NULL, NULL, &errmsg);
         if (ret != SQLITE_OK) {
             ALOGE("Remove finger from database failed!");
+            return -1;
         }
         memset(&tz.finger[fid], 0, sizeof(finger_t));
     } else {
-        sprintf(cmd, "insert into gid_%d(id, data, payload) values( %d, ?, ?)", vdev->active_gid, fid);
-        sqlite3_prepare(vdev->db, cmd, -1, &stat, 0);
+        snprintf(cmd, sizeof(cmd), "insert into gid_%d(id, data, payload) values( %d, ?, ?)",
+                 vdev->active_gid, fid);
+        if (sqlite3_prepare(vdev->db, cmd, -1, &stat, 0) != SQLITE_OK) {
+            ALOGE("Add finger to database failed!");
+            return -1;
+        }
         sqlite3_bind_blob(stat, 1, tz.finger[fid].data, (int)FINGER_DATA_MAX_LENGTH, NULL);
         sqlite3_bind_blob(stat, 2, tz.finger[fid].payload, (int)PAYLOAD_MAX_LENGTH, NULL);
         ret = sqlite3_step(stat);
         sqlite3_finalize(stat);
+        if (ret != SQLITE_DONE) {
+            ALOGE("Add finger to database failed!");
+            return -1;
+        }
     }
-    return ret;
+    return 0;
 }
 
 int db_init(void* device) {
@@ -362,6 +371,7 @@ void send_error_notice(void* device, int error_info_int) {
     fingerprint_error_t error_info = (fingerprint_error_t)error_info_int;
 
     fingerprint_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
     msg.type = FINGERPRINT_ERROR;
     msg.data.error = error_info;
     ALOGV("recevied error notice! error_info=%d", (int)error_info);
@@ -379,6 +389,7 @@ void send_acquired_notice(void* device, int acquired_ret) {
     fingerprint_acquired_info_t acquired_info = convert_ret_to_acquired_info(acquired_ret);
 
     fingerprint_msg_t acqu_msg;
+    memset(&acqu_msg, 0, sizeof(acqu_msg));
     acqu_msg.type = FINGERPRINT_ACQUIRED;
     acqu_msg.data.acquired.acquired_info = acquired_info;
     ALOGI("acqu_info=%d", (int)acquired_info);
@@ -406,8 +417,10 @@ void send_enroll_notice(void* device, int fid, int remaining) {
     pthread_mutex_lock(&vdev->lock);
 
     fingerprint_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
     msg.type = FINGERPRINT_TEMPLATE_ENROLLING;
     msg.data.enroll.finger.fid = fid;
+    msg.data.enroll.finger.gid = vdev->active_gid;
     msg.data.enroll.samples_remaining = remaining;
     vdev->device.notify(&msg);
 
@@ -423,9 +436,10 @@ void send_authenticated_notice(void* device, int fid) {
     send_acquired_notice(vdev, FINGERPRINT_ACQUIRED_GOOD);
 
     fingerprint_msg_t auth_msg;
+    memset(&auth_msg, 0, sizeof(auth_msg));
     auth_msg.type = FINGERPRINT_AUTHENTICATED;
     auth_msg.data.authenticated.finger.fid = fid;
-    auth_msg.data.authenticated.finger.gid = 0;  // unused
+    auth_msg.data.authenticated.finger.gid = vdev->active_gid;
     auth_msg.data.authenticated.hat.version = HW_AUTH_TOKEN_VERSION;
     auth_msg.data.authenticated.hat.authenticator_type =
             htobe32(HW_AUTH_FINGERPRINT);
@@ -444,19 +458,49 @@ void send_authenticated_notice(void* device, int fid) {
     return;
 }
 
-void send_remove_notice(void* device, int fid) {
+void send_remove_notice(void* device, int fid, int remaining) {
     ALOGV("----------------> %s ----------------->fid=%d", __FUNCTION__, fid);
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
 
     fingerprint_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
     msg.type = FINGERPRINT_TEMPLATE_REMOVED;
     msg.data.removed.finger.fid = fid;
+    msg.data.removed.finger.gid = vdev->active_gid;
+    msg.data.removed.remaining_templates = remaining;
 
     pthread_mutex_lock(&vdev->lock);
     vdev->device.notify(&msg);
     pthread_mutex_unlock(&vdev->lock);
 
     return;
+}
+
+// A finger that matched no template: authenticated with fid 0, no token.
+void send_rejected_notice(void* device) {
+    vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+
+    fingerprint_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.type = FINGERPRINT_AUTHENTICATED;
+    msg.data.authenticated.finger.gid = vdev->active_gid;
+
+    pthread_mutex_lock(&vdev->lock);
+    vdev->device.notify(&msg);
+    pthread_mutex_unlock(&vdev->lock);
+}
+
+static void send_enumerate_notice(vcs_fingerprint_device_t* vdev, int fid, int remaining) {
+    fingerprint_msg_t msg;
+    memset(&msg, 0, sizeof(msg));
+    msg.type = FINGERPRINT_TEMPLATE_ENUMERATING;
+    msg.data.enumerated.finger.fid = fid;
+    msg.data.enumerated.finger.gid = vdev->active_gid;
+    msg.data.enumerated.remaining_templates = remaining;
+
+    pthread_mutex_lock(&vdev->lock);
+    vdev->device.notify(&msg);
+    pthread_mutex_unlock(&vdev->lock);
 }
 
 /***************************************HAL function***************************************/
@@ -539,8 +583,8 @@ static int fingerprint_enroll(struct fingerprint_device *device,
         }
     }
     if (idx > MAX_NUM_FINGERS) {
-        send_error_notice(vdev, FINGERPRINT_ERROR_NO_SPACE);
         pthread_mutex_unlock(&vdev->lock);
+        send_error_notice(vdev, FINGERPRINT_ERROR_NO_SPACE);
         return -1;
     }
     ret = vcs_start_enroll(vdev, timeout_sec);
@@ -608,23 +652,32 @@ static int fingerprint_cancel(struct fingerprint_device *device) {
     return ret;
 }
 
-static int fingerprint_enumerate(struct fingerprint_device *device,
-        __unused fingerprint_finger_id_t *results, __unused uint32_t *max_size) {
+static int fingerprint_enumerate(struct fingerprint_device *device) {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     if (device == NULL) {
         ALOGE("Cannot enumerate saved fingerprints with uninitialized params");
         return -1;
     }
 
+    vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+    int fids[MAX_NUM_FINGERS];
     int num = 0;
 
-    vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
-
     pthread_mutex_lock(&vdev->lock);
-    num = vcs_get_enrolled_finger_num();
+    for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
+        if (tz.finger[idx].exist) {
+            fids[num++] = idx;
+        }
+    }
     pthread_mutex_unlock(&vdev->lock);
 
-    return num;
+    if (num == 0) {
+        send_enumerate_notice(vdev, 0, 0);
+    }
+    for (int i = 0; i < num; i++) {
+        send_enumerate_notice(vdev, fids[i], num - i - 1);
+    }
+    return 0;
 }
 
 static int fingerprint_remove(struct fingerprint_device *device,
@@ -639,36 +692,44 @@ static int fingerprint_remove(struct fingerprint_device *device,
     }
 
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+    int fids[MAX_NUM_FINGERS];
+    int num = 0;
 
-    if (fid == 0) {
-        // Delete all fingerprints
-        int idx = 1;
-        for (idx = 1; idx <= MAX_NUM_FINGERS; idx++)
-            if (tz.finger[idx].exist) {
-                pthread_mutex_lock(&vdev->lock);
-                ret = db_write_to_db(vdev, true, idx);
-                pthread_mutex_unlock(&vdev->lock);
-                if (ret == 0) {
-                    send_remove_notice(vdev, idx);
-                }
-            }
-    } else {
-        // Delete one fingerprint
-        pthread_mutex_lock(&vdev->lock);
-        ret = db_write_to_db(vdev, true, fid);
-        pthread_mutex_unlock(&vdev->lock);
-        if (ret == 0) {
-            send_remove_notice(vdev, fid);
-        }
-
+    if (fid > MAX_NUM_FINGERS) {
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_REMOVE);
+        return -EINVAL;
     }
 
-    if (ret) {
+    pthread_mutex_lock(&vdev->lock);
+    for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
+        if (tz.finger[idx].exist && (fid == 0 || (uint32_t)idx == fid)) {
+            fids[num++] = idx;
+        }
+    }
+    pthread_mutex_unlock(&vdev->lock);
+
+    if (fid == 0 && num == 0) {
+        // Nothing to remove: one message with fid 0 ends the operation.
+        send_remove_notice(vdev, 0, 0);
+        return 0;
+    }
+    for (int i = 0; i < num; i++) {
+        pthread_mutex_lock(&vdev->lock);
+        ret = db_write_to_db(vdev, true, fids[i]);
+        pthread_mutex_unlock(&vdev->lock);
+        if (ret) {
+            break;
+        }
+        send_remove_notice(vdev, fids[i], num - i - 1);
+    }
+
+    if (ret || num == 0) {
         ALOGE("Can't remove finger %d", fid);
         send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_REMOVE);
+        return -1;
     }
 
-    return ret;
+    return 0;
 }
 
 static int set_notify_callback(struct fingerprint_device *device,
@@ -755,7 +816,7 @@ static int fingerprint_open(const hw_module_t* module, const char __unused *id,
     vdev->device.set_active_group = fingerprint_set_active_group;
     vdev->device.authenticate = fingerprint_authenticate;
     vdev->device.cancel = fingerprint_cancel;
-    vdev->device.enumerate = (int (*)(struct fingerprint_device *))fingerprint_enumerate;
+    vdev->device.enumerate = fingerprint_enumerate;
     vdev->device.remove = fingerprint_remove;
     vdev->device.set_notify = set_notify_callback;
     vdev->device.notify = NULL;

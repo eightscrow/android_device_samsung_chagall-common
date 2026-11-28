@@ -262,7 +262,8 @@ void* vcs_authenticate(void* vdev) {
             goto out;
         }
         if (tz.fp_wsm->return_code != 0) {
-            send_acquired_notice(vdev, tz.fp_wsm->return_code);
+            send_acquired_notice(vdev, 0);
+            send_rejected_notice(vdev);
             continue;
         }
         fake_fid = (int)tz.g_addrs.output_buf[80]+1;
@@ -350,6 +351,7 @@ void* vcs_enroll(void* vdev) {
         tz.fp_wsm->cmd = vfmEnrollAddImage;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz.fp_wsm->output.len = 0x8;
+        memset(tz.g_addrs.output_buf, 0, 0x8);
         tz_transact();
         if (tz.fp_wsm->return_cmd != vfmEnrollAddImageRsp) {
             ALOGE("%s:send vfmEnrollAddImage error", __FUNCTION__);
@@ -366,9 +368,12 @@ void* vcs_enroll(void* vdev) {
             count = 0;
         if (tz.g_addrs.output_buf[0] != 0x1 && count == 0)
             count = 1;
-        send_enroll_notice(vdev, idx, count);
         if (count == 0)
             break;
+        send_enroll_notice(vdev, idx, count);
+    }
+    if (get_tz_state() != STATE_ENROLL) {
+        goto out;
     }
     tz.fp_wsm->cmd = vfmEnrollFinish;
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
@@ -377,10 +382,15 @@ void* vcs_enroll(void* vdev) {
     tz.fp_wsm->output.len = FINGER_DATA_MAX_LENGTH;
     memcpy(tz.g_addrs.input_buf, &tz.auth_session_token, AUTH_SESSION_TOKEN_LENGTH);
     tz_transact();
-    if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
+    if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmEnrollFinishRsp)) {
         ALOGE("Send vfmEnrollFinish error");
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+        goto out;
     }
     memcpy(&tz.finger[idx].data, tz.g_addrs.output_buf, FINGER_DATA_MAX_LENGTH);
+    // The trustlet binds the payload on the first call when the short
+    // buffer is large enough, and a second call then fails with 5, so the
+    // larger buffer is tried only after a failed first call.
     for (i = 0; i < 2; i++) {
         tz.fp_wsm->cmd = vfmPayloadBind;
         tz.fp_wsm->unknown2 = 0x1;
@@ -395,13 +405,24 @@ void* vcs_enroll(void* vdev) {
             tz.fp_wsm->output.len = PAYLOAD_MAX_LENGTH;
         }
         tz_transact();
+        if ((tz.fp_wsm->return_code == 0) && (tz.fp_wsm->return_cmd == vfmPayloadBindRsp)) {
+            break;
+        }
     }
     if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmPayloadBindRsp)) {
-        ALOGE("Send vfmPayloadBind error");
+        ALOGE("Send vfmPayloadBind error %u", tz.fp_wsm->return_code);
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+        goto out;
     }
     memcpy(&tz.finger[idx].payload, tz.g_addrs.output_buf, PAYLOAD_MAX_LENGTH);
+    if (db_write_to_db(vdev, false, idx)) {
+        ALOGE("Storing the template failed");
+        memset(&tz.finger[idx], 0, sizeof(finger_t));
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+        goto out;
+    }
     tz.finger[idx].exist = true;
-    db_write_to_db(vdev, false, idx);
+    send_enroll_notice(vdev, idx, 0);
 out:
     set_tz_state(STATE_IDLE);
     sensor_uninit();
