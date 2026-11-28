@@ -150,6 +150,8 @@ typedef struct trust_zone_t {
 }trust_zone_t;
 
 #define SECURE_BUFFER_LENGTH (0x20000)
+#define TZ_TIMEOUT_MS (10000)
+#define CAPTURE_READ_MAX_ERRORS (10)
 
 #define FINGERPRINT_ERROR_HW_UNAVAILABLE (1)
 #define FINGERPRINT_ERROR_UNABLE_TO_PROCESS (2)
@@ -176,6 +178,7 @@ int vcs_stop_auth_session();
 int vcs_resume();
 int vcs_uninit();
 int vcs_init();
+int tz_transact();
 int tz_secure_buffer_init();
 void tz_secure_buffer_release();
 

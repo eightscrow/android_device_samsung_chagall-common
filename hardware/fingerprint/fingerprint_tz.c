@@ -46,6 +46,8 @@
 extern vcs_sensor_t sensor;
 trust_zone_t tz;
 
+static void vcs_init_cleanup(bool device, bool dr_session, bool ta_session);
+
 worker_state_t get_tz_state() {
     worker_state_t state;
 
@@ -63,6 +65,25 @@ void set_tz_state(worker_state_t state) {
 }
 
 /*
+ * Sends the command in the TCI to the trustlet and waits for its answer.
+ * A trustlet that does not answer must not hang the HAL: on a failure the
+ * return code is set so that every caller's check fails.
+ */
+int tz_transact() {
+    mcResult_t ret = mcNotify(&tz.ta_session);
+    if (ret == MC_DRV_OK) {
+        ret = mcWaitNotification(&tz.ta_session, TZ_TIMEOUT_MS);
+    }
+    if (ret != MC_DRV_OK) {
+        ALOGE("Trustlet command 0x%x failed: 0x%x", tz.fp_wsm->cmd, ret);
+        tz.fp_wsm->return_cmd = 0;
+        tz.fp_wsm->return_code = 0xffffffff;
+        return -1;
+    }
+    return 0;
+}
+
+/*
  * cmd: vendorUpdateCalData
  */
 int vcs_update_cal_data() {
@@ -72,8 +93,7 @@ int vcs_update_cal_data() {
     tz.fp_wsm->input.len = 0;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
     tz.fp_wsm->output.len = CALIBRATE_DATA_MAX_LENGTH;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
         ALOGE("Update Cal Data error");
         return -1;
@@ -89,8 +109,7 @@ int vcs_check_state() {
         return 1;
     if (get_tz_state() == STATE_CANCEL) {
         tz.fp_wsm->cmd = vfmCaptureAbort;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         set_tz_state(STATE_IDLE);
         return 1;
     }
@@ -103,6 +122,8 @@ int vcs_check_state() {
  *      3.vfmCaptureProcessData
  */
 int vcs_start_capture(void *vdev, time_t t) {
+    int read_errors = 0;
+
     tz.fp_wsm->cmd = vfmCaptureStart;
     tz.fp_wsm->input.len = 0x1c;
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
@@ -113,8 +134,7 @@ int vcs_start_capture(void *vdev, time_t t) {
     }
     tz.g_addrs.input_buf[24] = 0xc0;
     tz.g_addrs.input_buf[25] = 0x12;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmCaptureStartRsp)) {
         ALOGE("Send vfmCaptureStart error");
         return -1;
@@ -147,10 +167,14 @@ int vcs_start_capture(void *vdev, time_t t) {
         tz.fp_wsm->unk_8000 = 0x8000;
         tz.fp_wsm->output.len = 0xc;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        if (tz_transact()) {
+            return -EIO;
+        }
         if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmCaptureReadDataRsp)) {
             ALOGE("Send vfmCaptureReadData error");
+            if (++read_errors >= CAPTURE_READ_MAX_ERRORS) {
+                return -EIO;
+            }
             continue;
         }
         if (tz.g_addrs.output_buf[0] == 2) {
@@ -168,8 +192,7 @@ int vcs_start_capture(void *vdev, time_t t) {
     tz.g_addrs.input_buf[25] = 0x12;
     tz.fp_wsm->output.len = 0xc;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if (tz.fp_wsm->return_cmd != vfmCaptureProcessDataRsp) {
         ALOGE("Send vfmCaptureProcessData error");
         return -1;
@@ -201,15 +224,14 @@ void* vcs_authenticate(void* vdev) {
     tz.fp_wsm->input.len = 0;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
     tz.fp_wsm->output.len = 0x4;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
         ALOGE("%s:Send vendor unknown 0 cmd error", __FUNCTION__);
     }
 
     while (get_tz_state() == STATE_SCAN) {
         ret = vcs_start_capture(vdev, 0);
-        if (ret == -1)
+        if (ret)
             goto out;
         tz.fp_wsm->cmd = vfmMatchImageToTemplates;
         tz.fp_wsm->input.len = 0x14;
@@ -233,8 +255,7 @@ void* vcs_authenticate(void* vdev) {
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz.fp_wsm->ext_output.len = 0x3000;
         tz.fp_wsm->ext_output.addr = tz.g_ext_addrs.output_addr;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         if (tz.fp_wsm->return_cmd != vfmMatchImageToTemplatesRsp) {
             ALOGE("%s:send vfmMatchImageToTemplates error", __FUNCTION__);
             send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
@@ -263,8 +284,7 @@ void* vcs_authenticate(void* vdev) {
         memcpy(tz.g_addrs.input_buf, &tz.finger[fingerindex].payload, PAYLOAD_MAX_LENGTH);
         tz.fp_wsm->output.len = 0x24;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         break;
     }
 out:
@@ -303,8 +323,7 @@ void* vcs_enroll(void* vdev) {
     tz.fp_wsm->enroll_fp_idx = idx;
     tz.fp_wsm->input.addr = 0;
     tz.fp_wsm->input.len = 0;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmEnrollBeginRsp)) {
         ALOGE("send EnrollBegin error");
         set_tz_state(STATE_IDLE);
@@ -317,8 +336,7 @@ void* vcs_enroll(void* vdev) {
     tz.fp_wsm->input.len = 0;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
     tz.fp_wsm->output.len = 0x4;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
         ALOGE("send vendorUnknownA error");
         set_tz_state(STATE_IDLE);
@@ -327,13 +345,12 @@ void* vcs_enroll(void* vdev) {
     }
     while (get_tz_state() == STATE_ENROLL) {
         ret = vcs_start_capture(vdev, 0);
-        if (ret == -1)
+        if (ret)
             goto out;
         tz.fp_wsm->cmd = vfmEnrollAddImage;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz.fp_wsm->output.len = 0x8;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         if (tz.fp_wsm->return_cmd != vfmEnrollAddImageRsp) {
             ALOGE("%s:send vfmEnrollAddImage error", __FUNCTION__);
             set_tz_state(STATE_IDLE);
@@ -359,8 +376,7 @@ void* vcs_enroll(void* vdev) {
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
     tz.fp_wsm->output.len = FINGER_DATA_MAX_LENGTH;
     memcpy(tz.g_addrs.input_buf, &tz.auth_session_token, AUTH_SESSION_TOKEN_LENGTH);
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
         ALOGE("Send vfmEnrollFinish error");
     }
@@ -378,8 +394,7 @@ void* vcs_enroll(void* vdev) {
         if (i == 1) {
             tz.fp_wsm->output.len = PAYLOAD_MAX_LENGTH;
         }
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
     }
     if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmPayloadBindRsp)) {
         ALOGE("Send vfmPayloadBind error");
@@ -498,8 +513,7 @@ int vcs_update_auth_token() {
         if (i == 0)
           tz.fp_wsm->output.len = 0xa0;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         if (tz.fp_wsm->output.len == 0x9c) {
             break;
         }
@@ -517,11 +531,13 @@ int vcs_update_auth_token() {
  */
 
 int vcs_start_auth_session() {
+    if (!tz.init) {
+        return -1;
+    }
     tz.fp_wsm->cmd = vfmAuthSessionBegin;
     tz.fp_wsm->output.len = 0x20;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmAuthSessionBeginRsp)) {
         ALOGE("send vfmAuthSessionBegin failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
@@ -536,9 +552,11 @@ int vcs_start_auth_session() {
  */
 
 int vcs_stop_auth_session() {
+    if (!tz.init) {
+        return -1;
+    }
     tz.fp_wsm->cmd = vfmAuthSessionEnd;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmAuthSessionEndRsp)) {
         ALOGE("send vfmAuthSessionEnd failed, TA result=%d", tz.fp_wsm->return_code);
     }
@@ -560,8 +578,7 @@ int vcs_resume() {
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
     memset(tz.g_addrs.input_buf, 0, 4);
     //qcom sets something to 2 here, we don't seem to do it
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmInitializeRsp)) {
         ALOGE("send vfmInitialize failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
@@ -573,8 +590,7 @@ int vcs_resume() {
         tz.fp_wsm->input.len = 0x9c;
         tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
         memcpy(tz.g_addrs.input_buf, &tz.auth_token, 0x9c);
-        mcNotify(&tz.ta_session);
-        mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+        tz_transact();
         if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
             ALOGE("send EnterAuthSession failed, TA result=%d", tz.fp_wsm->return_code);
             return -1;
@@ -584,8 +600,7 @@ int vcs_resume() {
     tz.fp_wsm->cmd = vfmDeviceInitialize;
     tz.fp_wsm->input.len = 0;
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmDeviceInitializeRsp)) {
         ALOGE("send vfmDeviceInitialize failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
@@ -604,8 +619,7 @@ int vcs_resume() {
     } else {
         tz.fp_wsm->input.len = 0x10;
     }
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmDeviceCalibrateRsp)) {
         ALOGE("send vfmDeviceCalibrate failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
@@ -623,39 +637,17 @@ int vcs_resume() {
  */
 
 int vcs_uninit() {
+    if (!tz.init) {
+        return 0;
+    }
     if (tz.auth_session_opend) {
         vcs_update_auth_token();
     }
 
     tz.fp_wsm->cmd = vfmUninitialize;
-    mcNotify(&tz.ta_session);
-    mcWaitNotification(&tz.ta_session, MC_INFINITE_TIMEOUT);
+    tz_transact();
 
-    mcUnmap(&tz.ta_session, tz.g_addrs.input_buf, &tz.g_addrs.input_map);
-    tz.g_addrs.input_len = 0;
-    tz.g_addrs.input_addr = 0;
-    free(tz.g_addrs.input_buf);
-
-    mcUnmap(&tz.ta_session, tz.g_addrs.output_buf, &tz.g_addrs.output_map);
-    tz.g_addrs.output_len = 0;
-    tz.g_addrs.output_addr = 0;
-    free(tz.g_addrs.output_buf);
-
-    mcUnmap(&tz.ta_session, tz.g_ext_addrs.input_buf, &tz.g_ext_addrs.input_map);
-    tz.g_ext_addrs.input_len = 0;
-    tz.g_ext_addrs.input_addr = 0;
-    free(tz.g_ext_addrs.input_buf);
-
-    mcUnmap(&tz.ta_session, tz.g_ext_addrs.output_buf, &tz.g_ext_addrs.output_map);
-    tz.g_ext_addrs.output_len = 0;
-    tz.g_ext_addrs.output_addr = 0;
-    free(tz.g_ext_addrs.output_buf);
-
-    mcCloseSession(&tz.dr_session);
-    mcCloseSession(&tz.ta_session);
-    mcFreeWsm(MC_DEVICE_ID_DEFAULT, tz.drv_wsm);
-    mcFreeWsm(MC_DEVICE_ID_DEFAULT, (uint8_t*)tz.fp_wsm);
-    mcCloseDevice(MC_DEVICE_ID_DEFAULT);
+    vcs_init_cleanup(true, true, true);
 
     tz.init = false;
     set_tz_state(STATE_IDLE);
@@ -736,11 +728,70 @@ mcUuid_t ta_uuid = {
     0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x00, 0x0e };
 
 
+/* Allocates and maps one bulk buffer of the trustlet session. */
+static int map_bulk(uint8_t **buf, uint32_t *addr, uint32_t *len, mcBulkMap_t *map,
+                    uint32_t size) {
+    *buf = malloc(size);
+    if (*buf == NULL) {
+        return -1;
+    }
+    if (mcMap(&tz.ta_session, *buf, size, map) != MC_DRV_OK) {
+        free(*buf);
+        *buf = NULL;
+        return -1;
+    }
+    *len = size;
+    *addr = (uint32_t)map->sVirtualAddr;
+    return 0;
+}
+
+static void unmap_bulk(uint8_t **buf, uint32_t *addr, uint32_t *len, mcBulkMap_t *map) {
+    if (*buf == NULL) {
+        return;
+    }
+    mcUnmap(&tz.ta_session, *buf, map);
+    free(*buf);
+    *buf = NULL;
+    *addr = 0;
+    *len = 0;
+}
+
+/* Undoes a partial vcs_init(). */
+static void vcs_init_cleanup(bool device, bool dr_session, bool ta_session) {
+    if (ta_session) {
+        unmap_bulk(&tz.g_ext_addrs.output_buf, &tz.g_ext_addrs.output_addr,
+                   &tz.g_ext_addrs.output_len, &tz.g_ext_addrs.output_map);
+        unmap_bulk(&tz.g_ext_addrs.input_buf, &tz.g_ext_addrs.input_addr,
+                   &tz.g_ext_addrs.input_len, &tz.g_ext_addrs.input_map);
+        unmap_bulk(&tz.g_addrs.output_buf, &tz.g_addrs.output_addr,
+                   &tz.g_addrs.output_len, &tz.g_addrs.output_map);
+        unmap_bulk(&tz.g_addrs.input_buf, &tz.g_addrs.input_addr,
+                   &tz.g_addrs.input_len, &tz.g_addrs.input_map);
+        mcCloseSession(&tz.ta_session);
+    }
+    if (dr_session) {
+        mcCloseSession(&tz.dr_session);
+    }
+    if (tz.fp_wsm) {
+        mcFreeWsm(MC_DEVICE_ID_DEFAULT, (uint8_t*)tz.fp_wsm);
+        tz.fp_wsm = NULL;
+    }
+    if (tz.drv_wsm) {
+        mcFreeWsm(MC_DEVICE_ID_DEFAULT, tz.drv_wsm);
+        tz.drv_wsm = NULL;
+    }
+    if (device) {
+        mcCloseDevice(MC_DEVICE_ID_DEFAULT);
+    }
+}
+
 int vcs_init() {
-    int ret = 0;
+    bool dr_session = false;
+    bool ta_session = false;
+
     if (tz.init) {
         ALOGI("securefp TA is already running!");
-        return ret;
+        return 0;
     }
 
     if (mcOpenDevice(MC_DEVICE_ID_DEFAULT) != MC_DRV_OK) {
@@ -750,58 +801,42 @@ int vcs_init() {
 
     if (mcMallocWsm(MC_DEVICE_ID_DEFAULT, 0, 300, &tz.drv_wsm, 0) != MC_DRV_OK) {
         ALOGE("Allocating secure driver WSM failed");
-        return -1;
+        tz.drv_wsm = NULL;
+        goto fail;
     }
 
     if (mcMallocWsm(MC_DEVICE_ID_DEFAULT, 0, 300, (uint8_t**)&tz.fp_wsm, 0) != MC_DRV_OK) {
         ALOGE("Allocating TA WSM failed");
-        return -1;
+        tz.fp_wsm = NULL;
+        goto fail;
     }
 
     if (mcOpenSession(&tz.dr_session, &dr_uuid, tz.drv_wsm, 300) != MC_DRV_OK) {
         ALOGE("Loading secure driver failed");
-        return -1;
+        goto fail;
     }
+    dr_session = true;
 
     if (mcOpenSession(&tz.ta_session, &ta_uuid, (uint8_t*)tz.fp_wsm, 300) != MC_DRV_OK) {
         ALOGE("Loading securefp app failed");
-        return -1;
+        goto fail;
     }
+    ta_session = true;
 
-    tz.g_addrs.input_len = 0x25800;
-    tz.g_addrs.input_buf = malloc(0x25800);
-    if (mcMap(&tz.ta_session, tz.g_addrs.input_buf, tz.g_addrs.input_len, &tz.g_addrs.input_map) != MC_DRV_OK) {
-        ALOGE("Mapping input buffer failed");
-        return -1;
+    if (map_bulk(&tz.g_addrs.input_buf, &tz.g_addrs.input_addr, &tz.g_addrs.input_len,
+                 &tz.g_addrs.input_map, 0x25800) ||
+        map_bulk(&tz.g_addrs.output_buf, &tz.g_addrs.output_addr, &tz.g_addrs.output_len,
+                 &tz.g_addrs.output_map, 0x25800) ||
+        map_bulk(&tz.g_ext_addrs.input_buf, &tz.g_ext_addrs.input_addr,
+                 &tz.g_ext_addrs.input_len, &tz.g_ext_addrs.input_map, 0x96000) ||
+        map_bulk(&tz.g_ext_addrs.output_buf, &tz.g_ext_addrs.output_addr,
+                 &tz.g_ext_addrs.output_len, &tz.g_ext_addrs.output_map, 0x25800)) {
+        ALOGE("Mapping the trustlet buffers failed");
+        goto fail;
     }
-    tz.g_addrs.input_addr = (uint32_t)tz.g_addrs.input_map.sVirtualAddr;
-
-    tz.g_addrs.output_len = 0x25800;
-    tz.g_addrs.output_buf = malloc(0x25800);
-    if (mcMap(&tz.ta_session, tz.g_addrs.output_buf, tz.g_addrs.output_len, &tz.g_addrs.output_map) != MC_DRV_OK) {
-        ALOGE("Mapping output buffer failed");
-        return -1;
-    }
-    tz.g_addrs.output_addr = (uint32_t)tz.g_addrs.output_map.sVirtualAddr;
-
-    tz.g_ext_addrs.input_len = 0x96000;
-    tz.g_ext_addrs.input_buf = malloc(0x96000);
-    if (mcMap(&tz.ta_session, tz.g_ext_addrs.input_buf, tz.g_ext_addrs.input_len, &tz.g_ext_addrs.input_map) != MC_DRV_OK) {
-        ALOGE("Mapping special input buffer failed");
-        return -1;
-    }
-    tz.g_ext_addrs.input_addr = (uint32_t)tz.g_ext_addrs.input_map.sVirtualAddr;
-
-    tz.g_ext_addrs.output_len = 0x25800;
-    tz.g_ext_addrs.output_buf = malloc(0x25800);
-    if (mcMap(&tz.ta_session, tz.g_ext_addrs.output_buf, tz.g_ext_addrs.output_len, &tz.g_ext_addrs.output_map) != MC_DRV_OK) {
-        ALOGE("Mapping special output buffer failed");
-        return -1;
-    }
-    tz.g_ext_addrs.output_addr = (uint32_t)tz.g_ext_addrs.output_map.sVirtualAddr;
 
     if (tz_secure_buffer_init()) {
-        return -1;
+        goto fail;
     }
     tz.fp_wsm->ion_phys_addr = tz.secfd_info.ion_phys_addr;
     memset(tz.ion_buf, 0, SECURE_BUFFER_LENGTH);
@@ -809,6 +844,9 @@ int vcs_init() {
     tz.init = true;
 
     ALOGV("securefp TA init success!");
-    ret = vcs_resume();
-    return ret;
+    return vcs_resume();
+
+fail:
+    vcs_init_cleanup(true, dr_session, ta_session);
+    return -1;
 }
