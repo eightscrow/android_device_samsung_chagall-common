@@ -26,7 +26,6 @@
 
 int sensor_uninit();
 int sensor_init();
-void sensor_process_signal(int signum);
 int sensor_register();
 int sensor_capture_start();
 
