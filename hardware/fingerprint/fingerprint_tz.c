@@ -83,6 +83,19 @@ int tz_transact() {
     return 0;
 }
 
+/* Copies the calibration data the trustlet returned, if its length fits. */
+static int store_calibrate_data() {
+    uint32_t len = ((uint32_t*)tz.g_addrs.output_buf)[1];
+    if (len > CALIBRATE_DATA_MAX_LENGTH - 0xf) {
+        ALOGE("Calibration data too long: %u", len);
+        tz.calibrate_len = 0;
+        return -1;
+    }
+    tz.calibrate_len = len + 0xf;
+    memcpy(&tz.calibrate_data, tz.g_addrs.output_buf, tz.calibrate_len);
+    return 0;
+}
+
 /*
  * cmd: vendorUpdateCalData
  */
@@ -99,8 +112,9 @@ int vcs_update_cal_data() {
         return -1;
     }
 
-    tz.calibrate_len = ((uint32_t*)tz.g_addrs.output_buf)[1] + 0xf;
-    memcpy(&tz.calibrate_data, tz.g_addrs.output_buf, tz.calibrate_len);
+    if (store_calibrate_data()) {
+        return -1;
+    }
     return 0;
 }
 
@@ -645,9 +659,8 @@ int vcs_resume() {
         ALOGE("send vfmDeviceCalibrate failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
     }
-    if (tz.calibrate_len == 0) {
-        tz.calibrate_len = ((uint32_t*)tz.g_addrs.output_buf)[1] + 0xf;
-        memcpy(&tz.calibrate_data, tz.g_addrs.output_buf, tz.calibrate_len);
+    if (tz.calibrate_len == 0 && store_calibrate_data()) {
+        return -1;
     }
     return 0;
 }
