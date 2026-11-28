@@ -1,6 +1,7 @@
 #
 # Copyright (C) 2016 The Mokee Project
 # Copyright (C) 2016 The CyanogenMod Project
+# Modified for chagalllte.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -21,21 +22,30 @@ include $(CLEAR_VARS)
 
 LOCAL_MODULE := fingerprint.universal5420
 LOCAL_MODULE_RELATIVE_PATH := hw
+LOCAL_VENDOR_MODULE := true
 LOCAL_SRC_FILES := \
     fingerprint.c \
     fingerprint_tz.c \
-    hash.c
+    hash.c \
+    mcclient_shim.c
 
 LOCAL_C_INCLUDES += \
-    external/sqlite/dist
+    external/sqlite/dist \
+    hardware/samsung_slsi/exynos5420/mobicore/common/MobiCore/inc \
+    hardware/samsung_slsi/exynos5420/mobicore/daemon/ClientLib/public
+
+LOCAL_HEADER_LIBRARIES := libhardware_headers
 
 LOCAL_SHARED_LIBRARIES := \
         liblog \
         libsqlite \
-        libMcClient \
+        libdl \
         libion \
         libcutils
-        
+
+LOCAL_LDFLAGS += -Wl,--version-script,$(LOCAL_PATH)/exports.map
+LOCAL_ADDITIONAL_DEPENDENCIES := $(LOCAL_PATH)/exports.map
+
 LOCAL_MODULE_TAGS := optional
 
 include $(BUILD_SHARED_LIBRARY)
