@@ -18,6 +18,8 @@
 #ifndef __FINGERPRINT_TZ_H_
 #define __FINGERPRINT_TZ_H_
 
+#include <time.h>
+
 #include "fingerprint_common.h"
 #include "MobiCoreDriverApi.h"
 
@@ -160,7 +162,7 @@ void set_tz_state(worker_state_t state);
 
 int vcs_update_cal_data();
 int vcs_check_state();
-int vcs_start_capture();
+int vcs_start_capture(void *vdev, time_t t);
 void* vcs_authenticate(void* vdev);
 void* vcs_enroll(void* vdev);
 int vcs_start_authenticate(void *vdev);
