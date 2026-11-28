@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 eightscrow
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <!-- The sensor in the home button reads a finger swiped over it. -->
+    <string name="fingerprint_dialog_touch_sensor">Swipe down over the home button</string>
+    <string name="accessibility_fingerprint_bouncer">Authentication required. Swipe down over the home button to authenticate.</string>
+</resources>
