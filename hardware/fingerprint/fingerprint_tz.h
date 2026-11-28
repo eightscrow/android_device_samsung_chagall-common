@@ -149,6 +149,8 @@ typedef struct trust_zone_t {
     uint8_t* ion_buf;
 }trust_zone_t;
 
+#define SECURE_BUFFER_LENGTH (0x20000)
+
 #define FINGERPRINT_ERROR_HW_UNAVAILABLE (1)
 #define FINGERPRINT_ERROR_UNABLE_TO_PROCESS (2)
 #define FINGERPRINT_ERROR_TIMEOUT (3)
@@ -174,5 +176,7 @@ int vcs_stop_auth_session();
 int vcs_resume();
 int vcs_uninit();
 int vcs_init();
+int tz_secure_buffer_init();
+void tz_secure_buffer_release();
 
 #endif /* __FINGERPRINT_TZ_H_ */

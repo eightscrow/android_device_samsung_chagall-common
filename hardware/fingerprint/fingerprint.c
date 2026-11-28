@@ -643,6 +643,7 @@ static int fingerprint_close(hw_device_t* device) {
     vcs_stop_auth_session();
     vcs_uninit();
     sensor_uninit();
+    tz_secure_buffer_release();
     pthread_mutex_unlock(&vdev->lock);
 
     pthread_mutex_destroy(&vdev->lock);
@@ -696,6 +697,9 @@ static int fingerprint_open(const hw_module_t* module, const char __unused *id,
 
     vdev->active_gid = 0;
     memset(&tz, 0, sizeof(trust_zone_t));
+    tz.fd_crypt_mem = -1;
+    tz.fd_ion = -1;
+    tz.secfd_info.fd_ion_handle = -1;
 
     pthread_mutex_init(&vdev->lock, NULL);
     pthread_mutex_init(&sensor.lock, NULL);
