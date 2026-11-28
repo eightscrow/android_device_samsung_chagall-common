@@ -286,11 +286,11 @@
 
     <path name="voice-speaker">
         <path name="speaker" />
-        <ctl name="Speaker Digital Volume" value="128" />
-        <ctl name="SPKOUTL Input 1 Volume" value="70" />
-        <ctl name="SPKOUTR Input 1 Volume" value="65" />
-        <ctl name="SPKOUTL Input 3 Volume" value="70" />
-        <ctl name="SPKOUTR Input 3 Volume" value="65" />
+        <ctl name="Speaker Digital Volume" value="128 128" />
+        <ctl name="SPKOUTL Input 1 Volume" value="32" />
+        <ctl name="SPKOUTR Input 1 Volume" value="32" />
+        <ctl name="SPKOUTL Input 3 Volume" value="30" />
+        <ctl name="SPKOUTR Input 3 Volume" value="32" />
     </path>
 
     <path name="voice-speaker-wb">
@@ -300,7 +300,7 @@
     <path name="voice-headphones">
         <path name="headphones" />
         <ctl name="Noise Gate Switch" value="0" />
-        <ctl name="HPOUT1 Digital Volume" value="116" />
+        <ctl name="HPOUT1 Digital Volume" value="122 122" />
         <ctl name="HPOUT1L Input 1 Volume" value="32" />
         <ctl name="HPOUT1R Input 1 Volume" value="32" />
         <ctl name="HPOUT1L Input 2 Volume" value="32" />
