@@ -1,5 +1,6 @@
 #
 # Copyright (C) 2018 The LineageOS Project
+# Modified for chagalllte.
 #
 # Licensed under the Apache License, Version 2.0 (the "License");
 # you may not use this file except in compliance with the License.
@@ -41,10 +42,9 @@ TARGET_SCREEN_HEIGHT := 1920
 TARGET_SCREEN_WIDTH := 1080
 
 # Fingerprint
-# PRODUCT_PACKAGES += \
-#    android.hardware.biometrics.fingerprint@2.1-service \
-#    fingerprint.universal5420 \
-#    validityService
+PRODUCT_PACKAGES += \
+    android.hardware.biometrics.fingerprint@2.1-service \
+    fingerprint.universal5420
 
 # Key-layout
 PRODUCT_COPY_FILES += \

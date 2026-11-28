@@ -2,6 +2,7 @@
 <!--
 /*
 ** Copyright 2011, The Android Open Source Project
+** Modified for chagalllte.
 **
 ** Licensed under the Apache License, Version 2.0 (the "License");
 ** you may not use this file except in compliance with the License.
@@ -72,7 +73,7 @@
          where: IDs are unique per device, Modality as defined in BiometricAuthenticator.java,
          and Strength as defined in Authenticators.java -->
     <string-array name="config_biometric_sensors" translatable="false">
-        <!-- ID0:Fingerprint:Strong -->
-        <item>0:2:15</item>
+        <!-- ID0:Fingerprint:Weak, the HAL signs no auth token -->
+        <item>0:2:255</item>
     </string-array>
 </resources>
