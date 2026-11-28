@@ -341,8 +341,9 @@ void* vcs_authenticate(void* vdev) {
         break;
     }
 out:
-    sensor_uninit();
+    // The TA exports its token and shuts down while the sensor still runs.
     vcs_uninit();
+    sensor_uninit();
     if (fingerindex) {
         send_authenticated_notice(vdev, fingerindex);
     }
@@ -488,8 +489,8 @@ void* vcs_enroll(void* vdev) {
     send_enroll_notice(vdev, idx, 0);
 out:
     vcs_cancel_timeout();
-    sensor_uninit();
     vcs_uninit();
+    sensor_uninit();
     set_tz_state(STATE_IDLE);
     return NULL;
 }
