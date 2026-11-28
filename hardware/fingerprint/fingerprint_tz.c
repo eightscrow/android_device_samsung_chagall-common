@@ -118,6 +118,102 @@ int vcs_update_cal_data() {
     return 0;
 }
 
+/*
+ * cmd: vfmDeviceCalibrate
+ * With cached data the trustlet restores that calibration; without it the
+ * trustlet calibrates the sensor afresh and the result is cached.
+ */
+static int vcs_device_calibrate() {
+    tz.fp_wsm->cmd = vfmDeviceCalibrate;
+    tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
+    tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
+    memset(tz.g_addrs.input_buf, 0, 0x10);
+    tz.g_addrs.input_buf[0] = 0xc0;
+    tz.g_addrs.input_buf[1] = 0x12;
+    tz.fp_wsm->output.len = CALIBRATE_DATA_MAX_LENGTH;
+    if (tz.calibrate_len) {
+        tz.fp_wsm->input.len = tz.calibrate_len;
+        memcpy(&tz.g_addrs.input_buf[4], &tz.calibrate_data, tz.calibrate_len);
+    } else {
+        tz.fp_wsm->input.len = 0x10;
+    }
+    tz_transact();
+    if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmDeviceCalibrateRsp)) {
+        ALOGE("send vfmDeviceCalibrate failed, TA result=%d", tz.fp_wsm->return_code);
+        return -1;
+    }
+    if (tz.calibrate_len == 0 && store_calibrate_data()) {
+        return -1;
+    }
+    return 0;
+}
+
+/*
+ * Releases and takes back the secure SPI clock around a calibration, as
+ * the stock HAL does. The clock is set even when the release failed.
+ */
+static int sensor_spi_restart() {
+    int clock = SENSOR_SPI_CLOCK;
+    int ret = 0;
+
+    if (ioctl(sensor.fd, VFSSPI_IOCTL_RESET_SPI_CONFIGURATION) < 0 ||
+        ioctl(sensor.fd, VFSSPI_IOCTL_DISABLE_SPI_CLOCK) < 0) {
+        ALOGE("Releasing the sensor SPI clock failed: %d", errno);
+        ret = -1;
+    }
+    if (ioctl(sensor.fd, VFSSPI_IOCTL_SET_SPI_CONFIGURATION) < 0 ||
+        ioctl(sensor.fd, VFSSPI_IOCTL_SET_CLK, &clock) < 0) {
+        ALOGE("Setting the sensor SPI clock failed: %d", errno);
+        ret = -1;
+    }
+    return ret;
+}
+
+/* The first word of the cached calibration holds the trustlet's flags. */
+static uint32_t calibration_flags() {
+    uint32_t flags = 0;
+
+    if (tz.calibrate_flags_valid && tz.calibrate_len >= (int)sizeof(flags)) {
+        memcpy(&flags, tz.calibrate_data, sizeof(flags));
+    }
+    return flags;
+}
+
+/*
+ * A processed capture with a nonzero status needs a new calibration when
+ * the trustlet flagged its calibration (bit 0 of the first word
+ * vendorUpdateCalData returns) or the status asks for it. The finger has
+ * left the sensor at this point. Flags left from an earlier capture are
+ * not used.
+ */
+static bool capture_needs_calibration(uint32_t status) {
+    return status != 0 &&
+           ((calibration_flags() & CALIBRATION_FLAG_RENEW) ||
+            (status & CAPTURE_STATUS_RECALIBRATE));
+}
+
+/* Any failure ends the capture; vcs_init() calibrates afresh while nothing is cached. */
+static int vcs_recalibrate() {
+    int ret;
+
+    tz.calibrate_len = 0;
+    tz.calibrate_flags_valid = false;
+    if (sensor_spi_restart()) {
+        ALOGE("Recalibrating the sensor failed");
+        return -1;
+    }
+    ret = vcs_device_calibrate();
+    if (sensor_spi_restart()) {
+        ret = -1;
+    }
+    if (ret) {
+        ALOGE("Recalibrating the sensor failed");
+        return -1;
+    }
+    ALOGI("Recalibrated the sensor");
+    return 0;
+}
+
 int vcs_check_state() {
     if (get_tz_state() == STATE_IDLE)
         return 1;
@@ -140,6 +236,8 @@ int vcs_check_state() {
  */
 int vcs_start_capture(void *vdev, time_t t) {
     int read_errors = 0;
+    uint32_t words[3];
+    bool recalibrate;
 
     tz.fp_wsm->cmd = vfmCaptureStart;
     tz.fp_wsm->input.len = 0x1c;
@@ -157,7 +255,7 @@ int vcs_start_capture(void *vdev, time_t t) {
         return -EIO;
     }
 
-    vcs_update_cal_data();
+    tz.calibrate_flags_valid = vcs_update_cal_data() == 0;
     pthread_mutex_lock(&sensor.lock);
     sensor_capture_start();
     pthread_mutex_unlock(&sensor.lock);
@@ -209,15 +307,31 @@ int vcs_start_capture(void *vdev, time_t t) {
     tz.g_addrs.input_buf[25] = 0x12;
     tz.fp_wsm->output.len = 0xc;
     tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
+    memset(tz.g_addrs.output_buf, 0, sizeof(words));
     tz_transact();
     if (tz.fp_wsm->return_cmd != vfmCaptureProcessDataRsp) {
         ALOGE("Send vfmCaptureProcessData error");
         return -EIO;
     }
+    // Words 0 and 1 describe the processed image, word 2 is its status.
+    memset(words, 0, sizeof(words));
+    if (tz.fp_wsm->output.len >= sizeof(words)) {
+        memcpy(words, tz.g_addrs.output_buf, sizeof(words));
+    }
+    recalibrate = tz.fp_wsm->return_code == 0 && capture_needs_calibration(words[2]);
     if (tz.fp_wsm->return_code != 0) {
         ALOGE("resp->result=%d",tz.fp_wsm->return_code);
         send_acquired_notice(vdev, tz.fp_wsm->return_code);
         return vcs_start_capture(vdev, time(NULL));
+    }
+    if (recalibrate) {
+        if (vcs_recalibrate()) {
+            return -EIO;
+        }
+        // Honour a cancel that arrived during the calibration.
+        if (vcs_check_state()) {
+            return -ECANCELED;
+        }
     }
     return 0;
 }
@@ -719,28 +833,7 @@ int vcs_resume() {
         return -1;
     }
 
-    tz.fp_wsm->cmd = vfmDeviceCalibrate;
-    tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
-    tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-    memset(tz.g_addrs.input_buf, 0, 0x10);
-    tz.g_addrs.input_buf[0] = 0xc0;
-    tz.g_addrs.input_buf[1] = 0x12;
-    tz.fp_wsm->output.len = CALIBRATE_DATA_MAX_LENGTH;
-    if (tz.calibrate_len) {
-        tz.fp_wsm->input.len = tz.calibrate_len;
-        memcpy(&tz.g_addrs.input_buf[4], &tz.calibrate_data, tz.calibrate_len);
-    } else {
-        tz.fp_wsm->input.len = 0x10;
-    }
-    tz_transact();
-    if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmDeviceCalibrateRsp)) {
-        ALOGE("send vfmDeviceCalibrate failed, TA result=%d", tz.fp_wsm->return_code);
-        return -1;
-    }
-    if (tz.calibrate_len == 0 && store_calibrate_data()) {
-        return -1;
-    }
-    return 0;
+    return vcs_device_calibrate();
 }
 
 /*

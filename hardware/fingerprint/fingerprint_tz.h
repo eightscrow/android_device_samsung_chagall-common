@@ -138,6 +138,8 @@ typedef struct trust_zone_t {
     char auth_session_token[AUTH_SESSION_TOKEN_LENGTH];
     int calibrate_len;
     char calibrate_data[CALIBRATE_DATA_MAX_LENGTH];
+    // The calibration flags come from this capture's vendorUpdateCalData.
+    bool calibrate_flags_valid;
     finger_t finger[MAX_NUM_FINGERS + 1]; // Start from finger[1]
     timeout_t timeout;
     pthread_t worker;
@@ -155,6 +157,13 @@ typedef struct trust_zone_t {
 #define TEMPLATE_FRAME_LENGTH (21)
 #define TZ_TIMEOUT_MS (10000)
 #define CAPTURE_READ_MAX_ERRORS (10)
+
+/* Bit 0 of the first calibration word: the trustlet wants a new calibration. */
+#define CALIBRATION_FLAG_RENEW (1u << 0)
+/* Capture status bit that also asks for a new calibration. */
+#define CAPTURE_STATUS_RECALIBRATE (1u << 22)
+/* The SPI clock sensor_init() sets for operations. */
+#define SENSOR_SPI_CLOCK (4800)
 
 #define FINGERPRINT_ERROR_HW_UNAVAILABLE (1)
 #define FINGERPRINT_ERROR_UNABLE_TO_PROCESS (2)
