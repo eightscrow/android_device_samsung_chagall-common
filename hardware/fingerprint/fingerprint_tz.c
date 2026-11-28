@@ -516,8 +516,6 @@ int vcs_get_enrolled_finger_num() {
  * cmd: vendorGetAuthToken
  */
 int vcs_update_auth_token() {
-    //SAMSUNG WEED, I have zero idea how this works
-    //DO NOT UNDER ANY CIRCUMSTANCES TRY TO UNDERSTAND THIS OR TOUCH THIS, IT WORKS SO LEAVE IT ALONE
     for (int i = 0;i < 2; i++) {
         tz.fp_wsm->cmd = vfmVendorDefinedOperation;
         tz.fp_wsm->vendor_cmd = vendorGetAuthToken;
