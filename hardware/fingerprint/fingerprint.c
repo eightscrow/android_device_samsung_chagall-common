@@ -26,6 +26,7 @@
 #include <malloc.h>
 #include <signal.h>
 #include <sqlite3.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -553,7 +554,10 @@ static uint64_t fingerprint_pre_enroll(struct fingerprint_device *device) {
     uint64_t challenge = 0;
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
 
-    challenge = hash_string(tz.auth_token);
+    // A fresh, unpredictable challenge for each enrollment.
+    do {
+        arc4random_buf(&challenge, sizeof(challenge));
+    } while (challenge == 0);
 
     pthread_mutex_lock(&vdev->lock);
     vdev->challenge = challenge;

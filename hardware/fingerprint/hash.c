@@ -46,11 +46,6 @@ uint64_t hash_file(const char *file_path) {
     return convert_hash_to_number();
 }
 
-uint64_t hash_string(const char *str) {
-    sha1_hash(str, strlen(str));
-    return convert_hash_to_number();
-}
-
 void SHA1Reset(SHA1Context *context){
     context->Length_Low             = 0;
     context->Length_High            = 0;
