@@ -154,7 +154,7 @@ int vcs_start_capture(void *vdev, time_t t) {
     tz_transact();
     if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmCaptureStartRsp)) {
         ALOGE("Send vfmCaptureStart error");
-        return -1;
+        return -EIO;
     }
 
     vcs_update_cal_data();
@@ -168,7 +168,7 @@ int vcs_start_capture(void *vdev, time_t t) {
     }
     pthread_mutex_unlock(&sensor.lock);
     if (vcs_check_state()) {
-        return -1;
+        return -ECANCELED;
     }
     pthread_mutex_lock(&sensor.lock);
     if (sensor.signal == true) {
@@ -178,7 +178,7 @@ int vcs_start_capture(void *vdev, time_t t) {
 
     while(1) {
         if (vcs_check_state()) {
-            return -1;
+            return -ECANCELED;
         }
         tz.fp_wsm->cmd = vfmCaptureReadData;
         tz.fp_wsm->unk_8000 = 0x8000;
@@ -212,7 +212,7 @@ int vcs_start_capture(void *vdev, time_t t) {
     tz_transact();
     if (tz.fp_wsm->return_cmd != vfmCaptureProcessDataRsp) {
         ALOGE("Send vfmCaptureProcessData error");
-        return -1;
+        return -EIO;
     }
     if (tz.fp_wsm->return_code != 0) {
         ALOGE("resp->result=%d",tz.fp_wsm->return_code);
@@ -276,6 +276,8 @@ void* vcs_authenticate(void* vdev) {
 
     while (get_tz_state() == STATE_SCAN) {
         ret = vcs_start_capture(vdev, 0);
+        if (ret == -EIO)
+            send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
         if (ret)
             goto out;
         tz.fp_wsm->cmd = vfmMatchImageToTemplates;
@@ -323,6 +325,11 @@ void* vcs_authenticate(void* vdev) {
             }
         }
         ALOGV("Auth fingerindex=%d", fingerindex);
+        if (fingerindex == 0) {
+            ALOGE("The trustlet matched an unknown template");
+            send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+            goto out;
+        }
 
         tz.fp_wsm->cmd = vfmPayloadRelease;
         tz.fp_wsm->input.len = PAYLOAD_MAX_LENGTH;
@@ -372,9 +379,8 @@ void* vcs_enroll(void* vdev) {
     tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmEnrollBeginRsp)) {
         ALOGE("send EnrollBegin error");
-        set_tz_state(STATE_IDLE);
         send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
-        return NULL;
+        goto out;
     }
     tz.fp_wsm->cmd = vfmVendorDefinedOperation;
     tz.fp_wsm->vendor_cmd = vendorUnknownA;
@@ -385,12 +391,13 @@ void* vcs_enroll(void* vdev) {
     tz_transact();
     if((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmVendorDefinedOperationRsp)) {
         ALOGE("send vendorUnknownA error");
-        set_tz_state(STATE_IDLE);
         send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
-        return NULL;
+        goto out;
     }
     while (get_tz_state() == STATE_ENROLL) {
         ret = vcs_start_capture(vdev, 0);
+        if (ret == -EIO)
+            send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
         if (ret)
             goto out;
         tz.fp_wsm->cmd = vfmEnrollAddImage;
@@ -400,9 +407,8 @@ void* vcs_enroll(void* vdev) {
         tz_transact();
         if (tz.fp_wsm->return_cmd != vfmEnrollAddImageRsp) {
             ALOGE("%s:send vfmEnrollAddImage error", __FUNCTION__);
-            set_tz_state(STATE_IDLE);
             send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
-            return NULL;
+            goto out;
         }
         if (tz.fp_wsm->return_code != 0) {
             send_acquired_notice(vdev, tz.fp_wsm->return_code);
@@ -543,11 +549,17 @@ int vcs_start_authenticate(void *vdev) {
     sensor_init();
 
     ret = vcs_init();
-    if (ret) return ret;
-    ret = pthread_create(&tz.worker, NULL, vcs_authenticate, vdev);
+    if (!ret) {
+        ret = pthread_create(&tz.worker, NULL, vcs_authenticate, vdev);
+        if (ret) {
+            ALOGE("Can't create authenticate thread!!");
+        }
+    }
     if (ret) {
-        ALOGE("Can't create authenticate thread!!");
-        return ret;
+        vcs_uninit();
+        sensor_uninit();
+        set_tz_state(STATE_IDLE);
+        return -1;
     }
     tz.worker_running = true;
     return 0;
@@ -565,13 +577,17 @@ int vcs_start_enroll(void *vdev, uint32_t timeout) {
     sensor_init();
 
     ret = vcs_init();
-    if (ret) {
-        return ret;
+    if (!ret) {
+        ret = pthread_create(&tz.worker, NULL, vcs_enroll, vdev);
+        if (ret) {
+            ALOGE("Can't create enroll thread!!");
+        }
     }
-    ret = pthread_create(&tz.worker, NULL, vcs_enroll, vdev);
     if (ret) {
-        ALOGE("Can't create enroll thread!!");
-        return ret;
+        vcs_uninit();
+        sensor_uninit();
+        set_tz_state(STATE_IDLE);
+        return -1;
     }
     tz.worker_running = true;
     if (timeout) {
@@ -938,7 +954,11 @@ int vcs_init() {
     tz.init = true;
 
     ALOGV("securefp TA init success!");
-    return vcs_resume();
+    if (vcs_resume()) {
+        vcs_uninit();
+        return -1;
+    }
+    return 0;
 
 fail:
     vcs_init_cleanup(true, dr_session, ta_session);
