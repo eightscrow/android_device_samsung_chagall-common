@@ -57,6 +57,15 @@ typedef struct finger_t {
     char payload[PAYLOAD_MAX_LENGTH];
 }finger_t;
 
+/* The templates of one match call, in the order they were sent. */
+typedef struct template_snapshot_t {
+    uint32_t gid;
+    int count;
+    int fid[MAX_NUM_FINGERS];
+    uint32_t offset[MAX_NUM_FINGERS];
+    uint32_t len[MAX_NUM_FINGERS];
+} template_snapshot_t;
+
 typedef struct timeout_t {
     uint32_t timeout;
     bool cancelled;

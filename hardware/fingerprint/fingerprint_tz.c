@@ -374,8 +374,8 @@ uint32_t template_length(const uint8_t *data, uint32_t len) {
 void* vcs_authenticate(void* vdev) {
     int ret = 0;
     int fingerindex = 0;
-    int len = 0;
-    int fake_fid = 0;
+    uint32_t index = 0;
+    template_snapshot_t snap;
 
     tz.fp_wsm->cmd = vfmVendorDefinedOperation;
     tz.fp_wsm->vendor_cmd = vendorUnknown0;
@@ -402,16 +402,13 @@ void* vcs_authenticate(void* vdev) {
         ((uint32_t*)(tz.g_addrs.input_buf))[1] = 100000;
         ((uint32_t*)(tz.g_addrs.input_buf))[2] = time(NULL);
         ((uint32_t*)(tz.g_addrs.input_buf))[3] = 0x1;
-        tz.fp_wsm->templates_len = vcs_get_enrolled_finger_num();
-
-        len = 0;
-        for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++)
-            if (tz.finger[idx].exist) {
-                tz.fp_wsm->cmd_custom[len].len = tz.finger[idx].data_len;
-                tz.fp_wsm->cmd_custom[len].addr = tz.g_ext_addrs.input_addr + (len * FINGER_DATA_MAX_LENGTH);
-                memcpy(&tz.g_ext_addrs.input_buf[(len * FINGER_DATA_MAX_LENGTH)], &tz.finger[idx].data, tz.finger[idx].data_len);
-                len++;
-            }
+        // The count, descriptors and bytes all come from one snapshot.
+        tz.fp_wsm->templates_len = db_snapshot_templates(vdev, &snap, tz.g_ext_addrs.input_buf,
+                                                         TEMPLATES_BUFFER_LENGTH);
+        for (int i = 0; i < snap.count; i++) {
+            tz.fp_wsm->cmd_custom[i].len = snap.len[i];
+            tz.fp_wsm->cmd_custom[i].addr = tz.g_ext_addrs.input_addr + snap.offset[i];
+        }
         tz.fp_wsm->output.len = 0x5c;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz.fp_wsm->ext_output.len = FINGER_DATA_MAX_LENGTH;
@@ -427,16 +424,10 @@ void* vcs_authenticate(void* vdev) {
             send_rejected_notice(vdev);
             continue;
         }
-        fake_fid = (int)tz.g_addrs.output_buf[80]+1;
-        len = 0;
-        for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
-            if (tz.finger[idx].exist) {
-                len++;
-                if (len == fake_fid) {
-                    fingerindex = idx;
-                    break;
-                }
-            }
+        // Word 20 (offset 0x50) is the index of the matched candidate.
+        index = ((uint32_t*)tz.g_addrs.output_buf)[20];
+        if (index < (uint32_t)snap.count) {
+            fingerindex = snap.fid[index];
         }
         ALOGV("Auth fingerindex=%d", fingerindex);
         if (fingerindex == 0) {
@@ -717,16 +708,6 @@ int vcs_start_enroll(void *vdev, uint32_t timeout) {
         pthread_attr_destroy(&attr);
     }
     return 0;
-}
-
-int vcs_get_enrolled_finger_num() {
-    int num = 0;
-    int idx = 1;
-    for (idx = 1; idx <= MAX_NUM_FINGERS; idx++)
-        if (tz.finger[idx].exist)
-            num++;
-    ALOGV("%s: num=%d", __FUNCTION__, num);
-    return num;
 }
 
 /*
@@ -1028,13 +1009,13 @@ int vcs_init() {
     ta_session = true;
 
     if (map_bulk(&tz.g_addrs.input_buf, &tz.g_addrs.input_addr, &tz.g_addrs.input_len,
-                 &tz.g_addrs.input_map, 0x25800) ||
+                 &tz.g_addrs.input_map, BULK_BUFFER_LENGTH) ||
         map_bulk(&tz.g_addrs.output_buf, &tz.g_addrs.output_addr, &tz.g_addrs.output_len,
-                 &tz.g_addrs.output_map, 0x25800) ||
+                 &tz.g_addrs.output_map, BULK_BUFFER_LENGTH) ||
         map_bulk(&tz.g_ext_addrs.input_buf, &tz.g_ext_addrs.input_addr,
-                 &tz.g_ext_addrs.input_len, &tz.g_ext_addrs.input_map, 0x96000) ||
+                 &tz.g_ext_addrs.input_len, &tz.g_ext_addrs.input_map, TEMPLATES_BUFFER_LENGTH) ||
         map_bulk(&tz.g_ext_addrs.output_buf, &tz.g_ext_addrs.output_addr,
-                 &tz.g_ext_addrs.output_len, &tz.g_ext_addrs.output_map, 0x25800)) {
+                 &tz.g_ext_addrs.output_len, &tz.g_ext_addrs.output_map, BULK_BUFFER_LENGTH)) {
         ALOGE("Mapping the trustlet buffers failed");
         goto fail;
     }

@@ -277,6 +277,35 @@ int db_write_to_db(void* device, bool remove, int fid) {
     return 0;
 }
 
+/*
+ * Packs the active group's templates into buf one after another and
+ * records where each one went. Under the lock a group reload or a removal
+ * cannot change the slots halfway.
+ */
+int db_snapshot_templates(void* device, template_snapshot_t* snap, uint8_t* buf,
+                          uint32_t buf_len) {
+    vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+    uint32_t offset = 0;
+
+    memset(snap, 0, sizeof(*snap));
+    pthread_mutex_lock(&vdev->lock);
+    snap->gid = vdev->active_gid;
+    for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
+        finger_t *finger = &tz.finger[idx];
+        if (!finger->exist || finger->data_len > buf_len - offset) {
+            continue;
+        }
+        memcpy(&buf[offset], finger->data, finger->data_len);
+        snap->fid[snap->count] = idx;
+        snap->offset[snap->count] = offset;
+        snap->len[snap->count] = finger->data_len;
+        snap->count++;
+        offset += finger->data_len;
+    }
+    pthread_mutex_unlock(&vdev->lock);
+    return snap->count;
+}
+
 int db_init(void* device) {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
