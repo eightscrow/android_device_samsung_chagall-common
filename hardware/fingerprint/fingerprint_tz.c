@@ -550,6 +550,11 @@ void* vcs_enroll(void* vdev) {
             break;
         }
     }
+    // The slots can fill between the request and this worker.
+    if (idx > MAX_NUM_FINGERS) {
+        send_error_notice(vdev, FINGERPRINT_ERROR_NO_SPACE);
+        goto out;
+    }
 
     tz.fp_wsm->cmd = vfmEnrollBegin;
     tz.fp_wsm->enroll_fp_idx = idx;
