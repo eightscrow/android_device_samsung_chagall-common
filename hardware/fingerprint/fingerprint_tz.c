@@ -376,8 +376,31 @@ static void vcs_count_match(uint32_t gid, bool retry, bool matched) {
         if (!retry || tz.match_successes > MATCH_RETRY_SUCCESSES) {
             tz.match_failures = 0;
         }
+        tz.match_short_reports = 0;
     }
     pthread_mutex_unlock(&tz.lock);
+}
+
+/*
+ * Whether a rejected image the trustlet marked too short is reported as too
+ * fast instead of rejected. A run of such reports is limited, so repeated
+ * short swipes still reach the lockout.
+ */
+static bool vcs_report_short(uint32_t status) {
+    bool report = false;
+
+    if (!(status & CAPTURE_STATUS_TOO_SHORT)) {
+        return false;
+    }
+    pthread_mutex_lock(&tz.lock);
+    if (tz.match_short_reports < MATCH_SHORT_REPORTS_MAX) {
+        tz.match_short_reports++;
+        report = true;
+    } else {
+        tz.match_short_reports = 0;
+    }
+    pthread_mutex_unlock(&tz.lock);
+    return report;
 }
 
 /*
@@ -474,6 +497,11 @@ void* vcs_authenticate(void* vdev) {
         }
         if (tz.fp_wsm->return_code != 0) {
             vcs_count_match(snap.gid, retry, false);
+            if (vcs_report_short(tz.capture_status)) {
+                // Ask for a longer swipe without counting a failed attempt.
+                send_acquired_info(vdev, FINGERPRINT_ACQUIRED_TOO_FAST);
+                continue;
+            }
             send_acquired_notice(vdev, 0);
             send_rejected_notice(vdev);
             continue;

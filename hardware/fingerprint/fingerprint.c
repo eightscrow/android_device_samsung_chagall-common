@@ -377,13 +377,17 @@ void send_error_notice(void* device, int error_info_int) {
 
 void send_acquired_notice(void* device, int acquired_ret) {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
+    send_acquired_info(device, convert_ret_to_acquired_info(acquired_ret));
+}
+
+/* Sends a fingerprint_acquired_info_t value. */
+void send_acquired_info(void *device, int acquired_info) {
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
-    fingerprint_acquired_info_t acquired_info = convert_ret_to_acquired_info(acquired_ret);
 
     fingerprint_msg_t acqu_msg;
     memset(&acqu_msg, 0, sizeof(acqu_msg));
     acqu_msg.type = FINGERPRINT_ACQUIRED;
-    acqu_msg.data.acquired.acquired_info = acquired_info;
+    acqu_msg.data.acquired.acquired_info = (fingerprint_acquired_info_t)acquired_info;
     ALOGI("acqu_info=%d", (int)acquired_info);
 
     pthread_mutex_lock(&vdev->lock);

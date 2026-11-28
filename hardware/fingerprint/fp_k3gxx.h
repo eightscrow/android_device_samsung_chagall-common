@@ -39,6 +39,7 @@ int db_uninit(void *device);
 
 void send_error_notice(void* device, int error_info_int);
 void send_acquired_notice(void* device, int acquired_ret);
+void send_acquired_info(void *device, int acquired_info);
 void send_enroll_notice(void *device, int fid, int remaining);
 void send_authenticated_notice(void *device, int fid);
 void send_remove_notice(void *device, int fid, int remaining);

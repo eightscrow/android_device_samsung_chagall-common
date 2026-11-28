@@ -146,6 +146,9 @@ typedef struct trust_zone_t {
     uint32_t match_gid;
     uint32_t match_failures;
     uint32_t match_successes;
+    // Short-swipe reports since the last accepted match or fourth short
+    // rejection. Guarded by lock.
+    uint32_t match_short_reports;
     finger_t finger[MAX_NUM_FINGERS + 1]; // Start from finger[1]
     timeout_t timeout;
     pthread_t worker;
@@ -181,6 +184,17 @@ _Static_assert(FINGER_DATA_MAX_LENGTH <= BULK_BUFFER_LENGTH,
 /* Capture status bit of an image that is not matched. */
 #define CAPTURE_STATUS_UNUSABLE (1u << 31)
 /*
+ * Capture status bit the trustlet sets for an image shorter than a full
+ * swipe.
+ */
+#define CAPTURE_STATUS_TOO_SHORT (1u << 2)
+/*
+ * At most this many rejected too-short swipes since the last accepted match
+ * or fourth short rejection are reported as too fast instead of rejected,
+ * so they do not count towards the lockout.
+ */
+#define MATCH_SHORT_REPORTS_MAX (3)
+/*
  * Match accuracy. The trustlet applies the score threshold of 50000 also
  * when no level is set; higher levels require a higher score.
  */
@@ -203,6 +217,9 @@ _Static_assert(FINGER_DATA_MAX_LENGTH <= BULK_BUFFER_LENGTH,
 #define FINGERPRINT_ERROR_CANCELED (5)
 #define FINGERPRINT_ERROR_UNABLE_TO_REMOVE (6)
 #define FINGERPRINT_ERROR_VENDOR_BASE (1000)
+
+/* The fingerprint_acquired_info_t value for a swipe that was too fast. */
+#define FINGERPRINT_ACQUIRED_TOO_FAST (5)
 
 worker_state_t get_tz_state();
 void set_tz_state(worker_state_t state);
