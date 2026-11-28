@@ -154,6 +154,8 @@ typedef struct trust_zone_t {
 
 #define SECURE_BUFFER_LENGTH (0x20000)
 #define BULK_BUFFER_LENGTH (0x25800)
+/* The identity bound to every enrollment, with its NUL. */
+#define PAYLOAD_IDENTITY "User_0"
 /* A template's bytes besides its sealed part. */
 #define TEMPLATE_FRAME_LENGTH (21)
 /* Holds every template of a match call. */

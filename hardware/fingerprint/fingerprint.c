@@ -299,11 +299,26 @@ int db_snapshot_templates(void* device, template_snapshot_t* snap, uint8_t* buf,
         snap->fid[snap->count] = idx;
         snap->offset[snap->count] = offset;
         snap->len[snap->count] = finger->data_len;
+        memcpy(snap->payload[snap->count], finger->payload, PAYLOAD_MAX_LENGTH);
         snap->count++;
         offset += finger->data_len;
     }
     pthread_mutex_unlock(&vdev->lock);
     return snap->count;
+}
+
+/* Whether the slot of a snapshot entry still holds that enrollment. */
+bool db_snapshot_current(void* device, const template_snapshot_t* snap, int index) {
+    vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+    finger_t *finger = &tz.finger[snap->fid[index]];
+    bool current;
+
+    pthread_mutex_lock(&vdev->lock);
+    current = vdev->active_gid == snap->gid && finger->exist &&
+              finger->data_len == snap->len[index] &&
+              memcmp(finger->payload, snap->payload[index], PAYLOAD_MAX_LENGTH) == 0;
+    pthread_mutex_unlock(&vdev->lock);
+    return current;
 }
 
 int db_init(void* device) {

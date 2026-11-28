@@ -33,6 +33,7 @@ int db_read_to_tz(void *device);
 int db_write_to_db(void *device, bool remove, int fid);
 int db_snapshot_templates(void *device, template_snapshot_t *snap, uint8_t *buf,
                           uint32_t buf_len);
+bool db_snapshot_current(void *device, const template_snapshot_t *snap, int index);
 int db_init(void *device);
 int db_uninit(void *device);
 

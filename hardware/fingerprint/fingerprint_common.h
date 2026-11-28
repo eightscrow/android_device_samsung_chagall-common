@@ -64,6 +64,7 @@ typedef struct template_snapshot_t {
     int fid[MAX_NUM_FINGERS];
     uint32_t offset[MAX_NUM_FINGERS];
     uint32_t len[MAX_NUM_FINGERS];
+    char payload[MAX_NUM_FINGERS][PAYLOAD_MAX_LENGTH];
 } template_snapshot_t;
 
 typedef struct timeout_t {

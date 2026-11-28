@@ -436,13 +436,30 @@ void* vcs_authenticate(void* vdev) {
             goto out;
         }
 
+        // The trustlet releases only the payload bound to the matched enrollment.
         tz.fp_wsm->cmd = vfmPayloadRelease;
         tz.fp_wsm->input.len = PAYLOAD_MAX_LENGTH;
         tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
-        memcpy(tz.g_addrs.input_buf, &tz.finger[fingerindex].payload, PAYLOAD_MAX_LENGTH);
+        memcpy(tz.g_addrs.input_buf, snap.payload[index], PAYLOAD_MAX_LENGTH);
         tz.fp_wsm->output.len = 0x24;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz_transact();
+        // The released identity must be the one bound at enrollment.
+        if ((tz.fp_wsm->return_code != 0) || (tz.fp_wsm->return_cmd != vfmPayloadReleaseRsp) ||
+            tz.fp_wsm->output.len != sizeof(PAYLOAD_IDENTITY) ||
+            memcmp(tz.g_addrs.output_buf, PAYLOAD_IDENTITY, sizeof(PAYLOAD_IDENTITY)) != 0) {
+            ALOGE("vfmPayloadRelease failed: result %u, %u bytes", tz.fp_wsm->return_code,
+                  tz.fp_wsm->output.len);
+            fingerindex = 0;
+            send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+            goto out;
+        }
+        if (!db_snapshot_current(vdev, &snap, index)) {
+            ALOGE("Finger %d changed during the match", fingerindex);
+            fingerindex = 0;
+            send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+            goto out;
+        }
         break;
     }
 out:
@@ -564,8 +581,8 @@ void* vcs_enroll(void* vdev) {
         tz.fp_wsm->cmd = vfmPayloadBind;
         tz.fp_wsm->unknown2 = 0x1;
         tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
-        tz.fp_wsm->input.len = 0x7;
-        sprintf((char* )tz.g_addrs.input_buf, "User_0");
+        tz.fp_wsm->input.len = sizeof(PAYLOAD_IDENTITY);
+        memcpy(tz.g_addrs.input_buf, PAYLOAD_IDENTITY, sizeof(PAYLOAD_IDENTITY));
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         if (i == 0) {
             tz.fp_wsm->output.len = 0x70;
