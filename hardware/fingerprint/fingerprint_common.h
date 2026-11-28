@@ -20,13 +20,18 @@
 #define __FINGERPRINT_COMMON_H_
 
 #include <stdbool.h>
+#include <stdint.h>
 
 #define SB_LENGTH (0x100000)
 #define BUFFER_LENGTH (0x19000)
 #define AUTH_TOKEN_LENGTH (0x9c)
 #define AUTH_SESSION_TOKEN_LENGTH (0x20)
 #define CALIBRATE_DATA_MAX_LENGTH (0x500c)
-#define FINGER_DATA_MAX_LENGTH (0x2871)
+/*
+ * The largest template kept. Templates have their own length; 0x3000 is
+ * the buffer the stock HAL gives the trustlet for an updated template.
+ */
+#define FINGER_DATA_MAX_LENGTH (0x3000)
 #define PAYLOAD_MAX_LENGTH (0x24)
 #define MAX_NUM_FINGERS (5)
 
@@ -47,6 +52,7 @@ typedef struct vcs_sensor_t {
 
 typedef struct finger_t {
     bool exist;
+    uint32_t data_len;
     char data[FINGER_DATA_MAX_LENGTH];
     char payload[PAYLOAD_MAX_LENGTH];
 }finger_t;

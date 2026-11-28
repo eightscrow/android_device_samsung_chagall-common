@@ -202,64 +202,6 @@ int db_check_and_create_table(void* device) {
     return ret;
 }
 
-int db_convert_old_db(vcs_fingerprint_device_t* vdev) {
-    ALOGV("----------------> %s ----------------->", __FUNCTION__);
-    int ret = 0;
-    sqlite3 *db;
-    sqlite3_stmt *stat;
-    char cmd[MAX_DATABASE_CMD];
-    int idx = 0;
-
-    memset(tz.finger, 0, MAX_NUM_FINGERS * sizeof(finger_t));
-    ret = sqlite3_open(SAMSUNG_FP_DB_PATH, &db);
-    if (ret != SQLITE_OK) {
-        ALOGE("Open samsung finger database failed!");
-        return -1;
-    }
-
-    sprintf(cmd, "select * from enrollments");
-    sqlite3_prepare(db, cmd, -1, &stat, 0);
-    while(1) {
-        int ret = sqlite3_step(stat);
-        if (ret != SQLITE_ROW) {
-            break;
-        }
-        int id = sqlite3_column_int(stat, 1);
-        const void *data = sqlite3_column_blob(stat, 2);
-        int len = sqlite3_column_bytes(stat, 2);
-        memcpy(tz.finger[id].data, data, len);
-        ALOGV("read fingerprint data from samsung fp database: id=%d", id);
-        tz.finger[id].exist = true;
-    }
-    sqlite3_finalize(stat);
-
-    memset(cmd, 0, MAX_DATABASE_CMD);
-    sprintf(cmd, "select * from properties");
-    sqlite3_prepare(db, cmd, -1, &stat, 0);
-    sqlite3_step(stat);
-    const void *payload = sqlite3_column_blob(stat, 2);
-    int len = sqlite3_column_bytes(stat, 2);
-    for (idx = 1; idx <= MAX_NUM_FINGERS; idx++) {
-        if (tz.finger[idx].exist) {
-            memcpy(tz.finger[idx].payload, payload, len);
-			db_write_to_db(vdev, false, idx);
-        }
-    }
-    sqlite3_finalize(stat);
-
-    ret = sqlite3_close(db);
-    if (ret != SQLITE_OK) {
-        ALOGE("Close samsung finger database failed!");
-        return -1;
-    }
-
-    ret = remove(SAMSUNG_FP_DB_PATH);
-    if (ret) {
-        ALOGE("Cannot remove Samsung fingerprint database");
-    }
-    return ret;
-}
-
 int db_read_to_tz(void* device) {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
@@ -269,14 +211,12 @@ int db_read_to_tz(void* device) {
 
     db_check_and_create_table(vdev);
 
-    if (!access(SAMSUNG_FP_DB_PATH, 0)) {
-        ALOGI("Samsung fingerprint database exist! Convert it");
-        return db_convert_old_db(vdev);
+    memset(tz.finger, 0, sizeof(tz.finger));
+    snprintf(cmd, sizeof(cmd), "select * from gid_%d", vdev->active_gid);
+    if (sqlite3_prepare(vdev->db, cmd, -1, &stat, 0) != SQLITE_OK) {
+        ALOGE("Reading the finger database failed");
+        return -1;
     }
-
-    memset(tz.finger, 0, MAX_NUM_FINGERS * sizeof(finger_t));
-    sprintf(cmd, "select * from gid_%d", vdev->active_gid);
-    sqlite3_prepare(vdev->db, cmd, -1, &stat, 0);
     while(1) {
         ret = sqlite3_step(stat);
         if (ret != SQLITE_ROW) {
@@ -284,8 +224,20 @@ int db_read_to_tz(void* device) {
         }
         int id = sqlite3_column_int(stat, 0);
         const void *data = sqlite3_column_blob(stat, 1);
-        memcpy(tz.finger[id].data, data, FINGER_DATA_MAX_LENGTH);
         const void *payload = sqlite3_column_blob(stat, 2);
+        int row_len = sqlite3_column_bytes(stat, 1);
+        uint32_t data_len = 0;
+        if (data != NULL && row_len > 0 && row_len <= FINGER_DATA_MAX_LENGTH) {
+            data_len = template_length(data, (uint32_t)row_len);
+        }
+        if (id < 1 || id > MAX_NUM_FINGERS || payload == NULL || data_len == 0 ||
+            data_len != (uint32_t)row_len ||
+            sqlite3_column_bytes(stat, 2) != PAYLOAD_MAX_LENGTH) {
+            ALOGE("Skipping a malformed template entry (id %d)", id);
+            continue;
+        }
+        memcpy(tz.finger[id].data, data, data_len);
+        tz.finger[id].data_len = data_len;
         memcpy(tz.finger[id].payload, payload, PAYLOAD_MAX_LENGTH);
         ALOGV("read fingerprint data from database: id=%d", id);
         tz.finger[id].exist = true;
@@ -317,7 +269,7 @@ int db_write_to_db(void* device, bool remove, int fid) {
             ALOGE("Add finger to database failed!");
             return -1;
         }
-        sqlite3_bind_blob(stat, 1, tz.finger[fid].data, (int)FINGER_DATA_MAX_LENGTH, NULL);
+        sqlite3_bind_blob(stat, 1, tz.finger[fid].data, (int)tz.finger[fid].data_len, NULL);
         sqlite3_bind_blob(stat, 2, tz.finger[fid].payload, (int)PAYLOAD_MAX_LENGTH, NULL);
         ret = sqlite3_step(stat);
         sqlite3_finalize(stat);
@@ -521,12 +473,13 @@ static int fingerprint_set_active_group(struct fingerprint_device *device, uint3
         const char __unused *path) {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
+    int ret;
     pthread_mutex_lock(&vdev->lock);
     vdev->active_gid = gid;
-    db_read_to_tz(vdev);
+    ret = db_read_to_tz(vdev);
     pthread_mutex_unlock(&vdev->lock);
 
-    return 0;
+    return ret;
 }
 
 static int fingerprint_authenticate(struct fingerprint_device *device,

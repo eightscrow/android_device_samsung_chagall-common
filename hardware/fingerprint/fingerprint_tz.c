@@ -220,6 +220,34 @@ int vcs_start_capture(void *vdev, time_t t) {
 }
 
 /*
+ * The trustlet reads a template's header and embedded lengths before it
+ * checks them against the bytes it was given, and one bad candidate fails
+ * the whole match. A template starts with the bytes 2, 1, 1, 1, holds the
+ * sealed length S at offset 9 and the sealed part at 13, and ends with one
+ * record of length 4 and type 2 with a 4-byte value. Returns that
+ * template's length, S + 21, or 0 when data of len bytes does not start
+ * with such a template.
+ */
+uint32_t template_length(const uint8_t *data, uint32_t len) {
+    uint32_t sealed;
+    uint16_t record[2];
+
+    if (len < TEMPLATE_FRAME_LENGTH ||
+        data[0] != 2 || data[1] != 1 || data[2] != 1 || data[3] != 1) {
+        return 0;
+    }
+    memcpy(&sealed, &data[9], sizeof(sealed));
+    if (sealed == 0 || sealed > len - TEMPLATE_FRAME_LENGTH) {
+        return 0;
+    }
+    memcpy(record, &data[13 + sealed], sizeof(record));
+    if (record[0] != 4 || record[1] != 2) {
+        return 0;
+    }
+    return sealed + TEMPLATE_FRAME_LENGTH;
+}
+
+/*
  * cmd: 1.vendorUnknown0
  *      2.vcs_start_capture
  *      3.vfmMatchImageToTemplates
@@ -260,14 +288,14 @@ void* vcs_authenticate(void* vdev) {
         len = 0;
         for (int idx = 1; idx <= MAX_NUM_FINGERS; idx++)
             if (tz.finger[idx].exist) {
-                tz.fp_wsm->cmd_custom[len].len = FINGER_DATA_MAX_LENGTH;
+                tz.fp_wsm->cmd_custom[len].len = tz.finger[idx].data_len;
                 tz.fp_wsm->cmd_custom[len].addr = tz.g_ext_addrs.input_addr + (len * FINGER_DATA_MAX_LENGTH);
-                memcpy(&tz.g_ext_addrs.input_buf[(len * FINGER_DATA_MAX_LENGTH)], &tz.finger[idx].data, FINGER_DATA_MAX_LENGTH);
+                memcpy(&tz.g_ext_addrs.input_buf[(len * FINGER_DATA_MAX_LENGTH)], &tz.finger[idx].data, tz.finger[idx].data_len);
                 len++;
             }
         tz.fp_wsm->output.len = 0x5c;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
-        tz.fp_wsm->ext_output.len = 0x3000;
+        tz.fp_wsm->ext_output.len = FINGER_DATA_MAX_LENGTH;
         tz.fp_wsm->ext_output.addr = tz.g_ext_addrs.output_addr;
         tz_transact();
         if (tz.fp_wsm->return_cmd != vfmMatchImageToTemplatesRsp) {
@@ -401,7 +429,19 @@ void* vcs_enroll(void* vdev) {
         send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
         goto out;
     }
-    memcpy(&tz.finger[idx].data, tz.g_addrs.output_buf, FINGER_DATA_MAX_LENGTH);
+    // The trustlet sets the output length to that of the template.
+    if (tz.fp_wsm->output.len < 1 || tz.fp_wsm->output.len > FINGER_DATA_MAX_LENGTH) {
+        ALOGE("vfmEnrollFinish returned a template of %u bytes", tz.fp_wsm->output.len);
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+        goto out;
+    }
+    if (template_length(tz.g_addrs.output_buf, tz.fp_wsm->output.len) != tz.fp_wsm->output.len) {
+        ALOGE("vfmEnrollFinish returned a malformed template");
+        send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
+        goto out;
+    }
+    tz.finger[idx].data_len = tz.fp_wsm->output.len;
+    memcpy(&tz.finger[idx].data, tz.g_addrs.output_buf, tz.finger[idx].data_len);
     // The trustlet binds the payload on the first call when the short
     // buffer is large enough, and a second call then fails with 5, so the
     // larger buffer is tried only after a failed first call.

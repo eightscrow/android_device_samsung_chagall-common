@@ -19,8 +19,7 @@
 #include "fingerprint_common.h"
 #include "vfs61xx_ioctl.h"
 
-#define FINGER_DATABASE_FILENAME "/data/validity/finger.db"
-#define SAMSUNG_FP_DB_PATH "/data/validity/template.db"
+#define FINGER_DATABASE_FILENAME "/data/vendor/fingerprint/finger.db"
 #define SENSOR_FILE_NAME "/dev/vfsspi"
 #define MAX_DATABASE_CMD 255
 

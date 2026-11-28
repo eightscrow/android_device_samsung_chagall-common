@@ -150,6 +150,8 @@ typedef struct trust_zone_t {
 }trust_zone_t;
 
 #define SECURE_BUFFER_LENGTH (0x20000)
+/* A template's bytes besides its sealed part. */
+#define TEMPLATE_FRAME_LENGTH (21)
 #define TZ_TIMEOUT_MS (10000)
 #define CAPTURE_READ_MAX_ERRORS (10)
 
@@ -172,6 +174,7 @@ void* vcs_enroll(void* vdev);
 int vcs_start_authenticate(void *vdev);
 int vcs_start_enroll(void *vdev, uint32_t timeout);
 int vcs_get_enrolled_finger_num();
+uint32_t template_length(const uint8_t *data, uint32_t len);
 int vcs_update_auth_token();
 int vcs_start_auth_session();
 int vcs_stop_auth_session();
