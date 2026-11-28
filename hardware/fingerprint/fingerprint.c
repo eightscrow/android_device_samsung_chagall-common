@@ -94,7 +94,6 @@ void sensor_process_signal(int signum) {
         pthread_mutex_lock(&tz.timeout.lock);
         pthread_cond_signal(&tz.timeout.cond);
         pthread_mutex_unlock(&tz.timeout.lock);
-        //pthread_join(tz.timeout.timeout_thread, NULL);
         tz.timeout.timeout_thread = 0;
     }
     pthread_mutex_lock(&sensor.lock);
@@ -281,7 +280,7 @@ int db_uninit(void* device) {
 }
 
 /***************************************notice***************************************/
-fingerprint_acquired_info_t convert_ret_to_acquired_info(int acquired_ret) { //TODO
+fingerprint_acquired_info_t convert_ret_to_acquired_info(int acquired_ret) {
     ALOGV("----------------> %s ----------------->acquired_ret=%d", __FUNCTION__, acquired_ret);
     fingerprint_acquired_info_t ret = FINGERPRINT_ACQUIRED_GOOD;
     switch (acquired_ret) {
