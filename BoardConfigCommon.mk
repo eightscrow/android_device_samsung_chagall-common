@@ -33,9 +33,5 @@ $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,$(BOARD_BLUETOOTH
 # Display
 TARGET_SCREEN_DENSITY := 320
 
-# Legacy blobs support
-# TARGET_PROCESS_SDK_VERSION_OVERRIDE += \
-#    /system/vendor/bin/vcsFPService=22
-
 # Inherit from the proprietary version
 include vendor/samsung/chagall-common/BoardConfigVendor.mk
