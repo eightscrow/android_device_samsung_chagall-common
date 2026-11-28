@@ -2,6 +2,7 @@
  * Copyright (C) 2016 The Android Open Source Project
  * Copyright (C) 2016 The CyanogenMod Project
  * Copyright (C) 2016 The Mokee Project
+ * Modified for chagalllte.
  *
  *  Licensed under the Apache License, Version 2.0 (the "License"); you
  *  may not use this file except in compliance with the License.  You may
@@ -56,6 +57,15 @@ typedef struct finger_t {
     char data[FINGER_DATA_MAX_LENGTH];
     char payload[PAYLOAD_MAX_LENGTH];
 }finger_t;
+
+/* The templates of one match call, in the order they were sent. */
+typedef struct template_snapshot_t {
+    uint32_t gid;
+    int count;
+    int fid[MAX_NUM_FINGERS];
+    uint32_t offset[MAX_NUM_FINGERS];
+    uint32_t len[MAX_NUM_FINGERS];
+} template_snapshot_t;
 
 typedef struct timeout_t {
     uint32_t timeout;
