@@ -36,6 +36,7 @@
 #include <sys/types.h>
 #include <sys/stat.h>
 #include <dlfcn.h>
+#include <sys/ioctl.h>
 #include <sys/mman.h>
 
 #include "fingerprint_tz.h"
@@ -663,6 +664,65 @@ int vcs_uninit() {
 }
 
 /*
+ * The secure buffer takes the whole secure DMA ION pool, so it is set up
+ * once and kept until the HAL is closed.
+ */
+int tz_secure_buffer_init() {
+    if (tz.ion_buf) {
+        return 0;
+    }
+    tz.fd_crypt_mem = open("/dev/s5p-smem", O_RDWR | O_CLOEXEC);
+    tz.fd_ion = open("/dev/ion", O_RDWR | O_CLOEXEC);
+    tz.secfd_info.fd_ion_handle = -1;
+    if (tz.fd_crypt_mem < 0 || tz.fd_ion < 0) {
+        ALOGE("Opening the secure memory devices failed");
+        goto fail;
+    }
+    if (ion_alloc_fd(tz.fd_ion, SECURE_BUFFER_LENGTH, 0, 0x10, 0x80000,
+                     &tz.secfd_info.fd_ion_handle) || tz.secfd_info.fd_ion_handle < 0) {
+        ALOGE("Allocating the secure ION buffer failed");
+        goto fail;
+    }
+    tz.ion_buf = mmap(NULL, SECURE_BUFFER_LENGTH, PROT_READ | PROT_WRITE, MAP_SHARED,
+                      tz.secfd_info.fd_ion_handle, 0);
+    if (tz.ion_buf == MAP_FAILED) {
+        ALOGE("Mapping the secure ION buffer failed");
+        tz.ion_buf = NULL;
+        goto fail;
+    }
+    /* The secure memory driver returns the buffer's physical address. */
+    if (ioctl(tz.fd_crypt_mem, 0xc0085308, &tz.secfd_info) || !tz.secfd_info.ion_phys_addr) {
+        ALOGE("Getting the secure ION buffer address failed");
+        goto fail;
+    }
+    return 0;
+
+fail:
+    tz_secure_buffer_release();
+    return -1;
+}
+
+void tz_secure_buffer_release() {
+    if (tz.ion_buf) {
+        munmap(tz.ion_buf, SECURE_BUFFER_LENGTH);
+        tz.ion_buf = NULL;
+    }
+    if (tz.secfd_info.fd_ion_handle >= 0) {
+        close(tz.secfd_info.fd_ion_handle);
+    }
+    tz.secfd_info.fd_ion_handle = -1;
+    tz.secfd_info.ion_phys_addr = 0;
+    if (tz.fd_ion >= 0) {
+        close(tz.fd_ion);
+    }
+    tz.fd_ion = -1;
+    if (tz.fd_crypt_mem >= 0) {
+        close(tz.fd_crypt_mem);
+    }
+    tz.fd_crypt_mem = -1;
+}
+
+/*
  * start app and set bandwidth to high
  * Call vcs_resume
  */
@@ -740,16 +800,11 @@ int vcs_init() {
     }
     tz.g_ext_addrs.output_addr = (uint32_t)tz.g_ext_addrs.output_map.sVirtualAddr;
 
-    tz.fd_crypt_mem = open("/dev/s5p-smem", O_RDWR);
-    tz.fd_ion = open("/dev/ion", O_RDWR);
-
-    ion_alloc_fd(tz.fd_ion, 0x20000, 0, 0x10, 0x80000, &tz.secfd_info.fd_ion_handle);
-    tz.ion_buf = mmap(0, 0x20000, 3, 1, tz.secfd_info.fd_ion_handle, 0);
-
-    //ioctl get phy address magic
-    ioctl(tz.fd_crypt_mem, 0xc0085308, &tz.secfd_info);
+    if (tz_secure_buffer_init()) {
+        return -1;
+    }
     tz.fp_wsm->ion_phys_addr = tz.secfd_info.ion_phys_addr;
-    memset(tz.ion_buf, 0, 0x20000);
+    memset(tz.ion_buf, 0, SECURE_BUFFER_LENGTH);
 
     tz.init = true;
 
