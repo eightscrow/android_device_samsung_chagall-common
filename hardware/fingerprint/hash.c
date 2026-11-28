@@ -2,6 +2,7 @@
  * Copyright (C) 2016 The Android Open Source Project
  * Copyright (C) 2016 The CyanogenMod Project
  * Copyright (C) 2016 The Mokee Project
+ * Modified for chagalllte.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -43,11 +44,6 @@ uint64_t hash_file(const char *file_path) {
     len = fread(str, sizeof(char), MAX_FILE_LENGTH, file);
     fclose(file);
     sha1_hash(str, len);
-    return convert_hash_to_number();
-}
-
-uint64_t hash_string(const char *str) {
-    sha1_hash(str, strlen(str));
     return convert_hash_to_number();
 }
 

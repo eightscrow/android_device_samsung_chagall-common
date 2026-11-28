@@ -2,6 +2,7 @@
  * Copyright (C) 2016 The Android Open Source Project
  * Copyright (C) 2016 The CyanogenMod Project
  * Copyright (C) 2016 The Mokee Project
+ * Modified for chagalllte.
  *
  * Licensed under the Apache License, Version 2.0 (the "License");
  * you may not use this file except in compliance with the License.
@@ -42,6 +43,5 @@ void SHA1PadMessage(SHA1Context *);
 int sha1_hash(const char *source, int len);
 
 uint64_t hash_file(const char *file_path);
-uint64_t hash_string(const char *str);
 
 #endif //__HASH_H_
