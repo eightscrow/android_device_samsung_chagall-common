@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 eightscrow
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="fingerprint_enroll_find_sensor_message_front">It’s in the home button. Swipe your fingertip down over the button.</string>
+    <string name="fingerprint_enroll_touch_dialog_message_front">Swipe your fingertip down over the home button.</string>
+</resources>

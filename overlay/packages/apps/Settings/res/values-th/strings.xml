@@ -1,0 +1,12 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 eightscrow
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="security_settings_fingerprint_enroll_find_sensor_title">Swipe over the sensor</string>
+    <string name="security_settings_fingerprint_enroll_start_message">Swipe your finger at a steady speed from the screen edge down over the home button</string>
+    <string name="security_settings_fingerprint_enroll_repeat_title">Swipe again</string>
+    <string name="security_settings_fingerprint_enroll_repeat_message">Keep swiping to add the different parts of your fingerprint</string>
+    <string name="fingerprint_check_enroll_touch_sensor">Swipe down over the home button</string>
+</resources>

@@ -1,0 +1,9 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!--
+     SPDX-FileCopyrightText: 2026 eightscrow
+     SPDX-License-Identifier: Apache-2.0
+-->
+<resources>
+    <string name="fingerprint_dialog_touch_sensor">Pyyhkäise alaspäin kotinäppäimen yli</string>
+    <string name="accessibility_fingerprint_bouncer">Todennus vaaditaan. Todenna pyyhkäisemällä alaspäin kotinäppäimen yli.</string>
+</resources>
