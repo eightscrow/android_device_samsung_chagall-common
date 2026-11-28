@@ -22,6 +22,10 @@ DEVICE_PATH := device/samsung/chagall-common
 # Include path
 TARGET_SPECIFIC_HEADER_PATH += $(DEVICE_PATH)/include
 
+# Audio
+# No earpiece; calls use the speaker, wired or Bluetooth
+TARGET_AUDIOHAL_NO_EARPIECE := true
+
 # Bluetooth
 BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR := $(DEVICE_PATH)/bluetooth
 $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,$(BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR))
