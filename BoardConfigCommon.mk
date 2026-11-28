@@ -31,7 +31,7 @@ BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR := $(DEVICE_PATH)/bluetooth
 $(call soong_config_set,brcm_libbt,bdroid_buildcfg_include_dir,$(BOARD_BLUETOOTH_BDROID_BUILDCFG_INCLUDE_DIR))
 
 # Display
-TARGET_SCREEN_DENSITY := 320
+TARGET_SCREEN_DENSITY := 258
 
 # Inherit from the proprietary version
 include vendor/samsung/chagall-common/BoardConfigVendor.mk
