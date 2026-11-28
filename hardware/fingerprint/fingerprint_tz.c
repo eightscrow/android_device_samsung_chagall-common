@@ -450,7 +450,7 @@ void* vcs_authenticate(void* vdev) {
         tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
         memset(tz.g_addrs.input_buf, 0, 0x14);
         ((uint32_t*)(tz.g_addrs.input_buf))[0] = 1;
-        ((uint32_t*)(tz.g_addrs.input_buf))[1] = 100000;
+        ((uint32_t*)(tz.g_addrs.input_buf))[1] = MATCH_ACCURACY;
         ((uint32_t*)(tz.g_addrs.input_buf))[2] = time(NULL);
         ((uint32_t*)(tz.g_addrs.input_buf))[3] = 0x1;
         // The count, descriptors and bytes all come from one snapshot.

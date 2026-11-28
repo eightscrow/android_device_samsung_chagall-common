@@ -180,6 +180,11 @@ _Static_assert(FINGER_DATA_MAX_LENGTH <= BULK_BUFFER_LENGTH,
 #define CAPTURE_STATUS_RECALIBRATE (1u << 22)
 /* Capture status bit of an image that is not matched. */
 #define CAPTURE_STATUS_UNUSABLE (1u << 31)
+/*
+ * Match accuracy. The trustlet applies the score threshold of 50000 also
+ * when no level is set; higher levels require a higher score.
+ */
+#define MATCH_ACCURACY (50000)
 /* The SPI clock sensor_init() sets for operations. */
 #define SENSOR_SPI_CLOCK (4800)
 
