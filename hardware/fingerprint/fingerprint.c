@@ -86,9 +86,28 @@ int sensor_init() {
     return ret;
 }
 
-void sensor_process_signal(int signum) {
+/*
+ * The data-ready interrupt arrives as SIGUSR2. The handler only writes a
+ * byte to a pipe (async-signal-safe); a thread does the work with locks.
+ */
+static int signal_pipe[2] = {-1, -1};
+static pthread_t signal_thread;
+static bool signal_thread_running;
+
+#define SIGNAL_DATA_READY 1
+#define SIGNAL_STOP 0
+
+static void sensor_signal_handler(int __unused signum) {
+    int saved_errno = errno;
+    char c = SIGNAL_DATA_READY;
+    if (write(signal_pipe[1], &c, 1) < 0) {
+        // Nothing safe to do here; a lost interrupt only delays a capture.
+    }
+    errno = saved_errno;
+}
+
+static void sensor_process_signal() {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
-    ALOGV("%s: signal %d received", __FUNCTION__, signum);
     int flag = 0;
     if (tz.timeout.timeout_thread) {
         pthread_mutex_lock(&tz.timeout.lock);
@@ -104,13 +123,58 @@ void sensor_process_signal(int signum) {
     pthread_mutex_unlock(&sensor.lock);
 }
 
+static void* sensor_signal_loop(void __unused *arg) {
+    char c;
+    for (;;) {
+        ssize_t n = read(signal_pipe[0], &c, 1);
+        if (n < 0 && errno == EINTR) {
+            continue;
+        }
+        if (n <= 0 || c == SIGNAL_STOP) {
+            break;
+        }
+        sensor_process_signal();
+    }
+    return NULL;
+}
+
+static void sensor_unregister() {
+    if (signal_thread_running) {
+        char c = SIGNAL_STOP;
+        if (write(signal_pipe[1], &c, 1) == 1) {
+            pthread_join(signal_thread, NULL);
+        }
+        signal_thread_running = false;
+    }
+    if (signal_pipe[0] >= 0) {
+        close(signal_pipe[0]);
+    }
+    if (signal_pipe[1] >= 0) {
+        close(signal_pipe[1]);
+    }
+    signal_pipe[0] = signal_pipe[1] = -1;
+}
+
 int sensor_register() {
     ALOGV("----------------> %s ----------------->", __FUNCTION__);
     struct vfsspi_iocRegSignal usrSignal;
     int ret = 0;
     struct sigaction sa_usr;
-    sa_usr.sa_flags = 0;
-    sa_usr.sa_handler = sensor_process_signal;
+
+    if (pipe2(signal_pipe, O_CLOEXEC)) {
+        ALOGE("Creating the signal pipe failed");
+        return -1;
+    }
+    if (pthread_create(&signal_thread, NULL, sensor_signal_loop, NULL)) {
+        ALOGE("Creating the signal thread failed");
+        sensor_unregister();
+        return -1;
+    }
+    signal_thread_running = true;
+    memset(&sa_usr, 0, sizeof(sa_usr));
+    sa_usr.sa_flags = SA_RESTART;
+    sa_usr.sa_handler = sensor_signal_handler;
+    sigemptyset(&sa_usr.sa_mask);
     sigaction(SIGUSR2, &sa_usr, NULL);
     usrSignal.userPID = getpid();
     usrSignal.signalID = SIGUSR2;
@@ -635,6 +699,7 @@ static int fingerprint_close(hw_device_t* device) {
     vcs_fingerprint_device_t* vdev = (vcs_fingerprint_device_t*)device;
 
     fingerprint_cancel(&vdev->device);
+    sensor_unregister();
 
     pthread_mutex_lock(&vdev->lock);
     db_uninit(vdev);
