@@ -80,7 +80,6 @@ int vcs_update_cal_data() {
 
     tz.calibrate_len = ((uint32_t*)tz.g_addrs.output_buf)[1] + 0xf;
     memcpy(&tz.calibrate_data, tz.g_addrs.output_buf, tz.calibrate_len);
-    ALOGV("Sended vendorUpdateCalData");
     return 0;
 }
 
@@ -157,7 +156,6 @@ int vcs_start_capture(void *vdev, time_t t) {
             ALOGV("User's finger removed from sensor");
             break;
         }
-        //usleep(200000);
     }
     tz.fp_wsm->cmd = vfmCaptureProcessData;
     tz.fp_wsm->input.len = 0x1c;
@@ -257,8 +255,6 @@ void* vcs_authenticate(void* vdev) {
             }
         }
         ALOGV("Auth fingerindex=%d", fingerindex);
-        //memcpy(&tz.finger[fingerindex].data, &resp_2x->data[102419], FINGER_DATA_MAX_LENGTH);
-        //db_write_to_db(vdev, false, fingerindex);
 
         tz.fp_wsm->cmd = vfmPayloadRelease;
         tz.fp_wsm->input.len = PAYLOAD_MAX_LENGTH;
@@ -390,28 +386,6 @@ void* vcs_enroll(void* vdev) {
     memcpy(&tz.finger[idx].payload, tz.g_addrs.output_buf, PAYLOAD_MAX_LENGTH);
     tz.finger[idx].exist = true;
     db_write_to_db(vdev, false, idx);
-
-#if 0
-    // We may not need to send vfmEnrollmentPasswordSet.
-    for (i = 0; i < 2; i++) {
-        trust_zone_3x_cmd_t *send_3x_cmd = NULL;
-        send_3x_cmd = (trust_zone_3x_cmd_t *)handle->ion_sbuffer;
-        resp = (trust_zone_normal_result_t *)(handle->ion_sbuffer + QSEECOM_ALIGN(sizeof(trust_zone_3x_cmd_t)));
-        memset(send_3x_cmd, 0, QSEECOM_ALIGN(sizeof(*send_3x_cmd)) + QSEECOM_ALIGN(sizeof(*resp)));
-        send_3x_cmd->cmd = vfmEnrollmentPasswordSet;
-        send_3x_cmd->len = AUTH_SESSION_TOKEN_LENGTH;
-        memcpy(&send_3x_cmd->data, &tz.auth_session_token, AUTH_SESSION_TOKEN_LENGTH);
-        if (i == 0) {
-            resp->data[0] = 0x90;
-        } else {
-            resp->data[0] = 0x80;
-        }
-        ret = QSEECom_send_cmd(handle, send_3x_cmd, QSEECOM_ALIGN(sizeof(*send_3x_cmd)), resp, QSEECOM_ALIGN(sizeof(*resp)));
-    }
-    if (ret || resp->result) {
-        ALOGE("Send vfmEnrollmentPasswordSet error");
-    }
-#endif
 out:
     set_tz_state(STATE_IDLE);
     sensor_uninit();
@@ -534,7 +508,6 @@ int vcs_update_auth_token() {
         return -1;
     }
     memcpy(&tz.auth_token, tz.g_addrs.output_buf, AUTH_TOKEN_LENGTH);
-    ALOGV("Sended vendorGetAuthToken");
     return 0;
 }
 
@@ -554,7 +527,6 @@ int vcs_start_auth_session() {
     }
     memcpy(&tz.auth_session_token, tz.g_addrs.output_buf, AUTH_SESSION_TOKEN_LENGTH);
     tz.auth_session_opend = true;
-    ALOGV("Sended vfmAuthSessionBegin");
     return 0;
 }
 
@@ -571,7 +543,6 @@ int vcs_stop_auth_session() {
     }
     memset(tz.auth_session_token, 0, AUTH_SESSION_TOKEN_LENGTH);
     tz.auth_session_opend = false;
-    ALOGV("Sended vfmAuthSessionEnd");
     return 0;
 }
 
@@ -594,7 +565,6 @@ int vcs_resume() {
         ALOGE("send vfmInitialize failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
     }
-    ALOGV("Sended vfmInitialize");
 
     if (tz.auth_session_opend) {
         tz.fp_wsm->cmd = vfmVendorDefinedOperation;
@@ -609,7 +579,6 @@ int vcs_resume() {
             return -1;
         }
     }
-    ALOGV("Sended EnterAuthSession");
 
     tz.fp_wsm->cmd = vfmDeviceInitialize;
     tz.fp_wsm->input.len = 0;
@@ -620,7 +589,6 @@ int vcs_resume() {
         ALOGE("send vfmDeviceInitialize failed, TA result=%d", tz.fp_wsm->return_code);
         return -1;
     }
-    ALOGV("Sended vfmDeviceInitialize");
 
     tz.fp_wsm->cmd = vfmDeviceCalibrate;
     tz.fp_wsm->input.addr = tz.g_addrs.input_addr;
@@ -645,7 +613,6 @@ int vcs_resume() {
         tz.calibrate_len = ((uint32_t*)tz.g_addrs.output_buf)[1] + 0xf;
         memcpy(&tz.calibrate_data, tz.g_addrs.output_buf, tz.calibrate_len);
     }
-    ALOGV("Sended vfmDeviceCalibrate");
     return 0;
 }
 
