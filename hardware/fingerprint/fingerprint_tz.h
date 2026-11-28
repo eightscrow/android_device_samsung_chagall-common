@@ -140,6 +140,11 @@ typedef struct trust_zone_t {
     char calibrate_data[CALIBRATE_DATA_MAX_LENGTH];
     // The calibration flags come from this capture's vendorUpdateCalData.
     bool calibrate_flags_valid;
+    // Retry mode state for the group of match_gid: rejected matches and
+    // accepted matches in a row. Guarded by lock.
+    uint32_t match_gid;
+    uint32_t match_failures;
+    uint32_t match_successes;
     finger_t finger[MAX_NUM_FINGERS + 1]; // Start from finger[1]
     timeout_t timeout;
     pthread_t worker;
@@ -174,6 +179,14 @@ _Static_assert(FINGER_DATA_MAX_LENGTH <= BULK_BUFFER_LENGTH,
 #define CAPTURE_STATUS_RECALIBRATE (1u << 22)
 /* The SPI clock sensor_init() sets for operations. */
 #define SENSOR_SPI_CLOCK (4800)
+
+/*
+ * The trustlet's retry mode is requested once more than this many
+ * identifications in a row were rejected, and left after more than this
+ * many accepted ones in a row, as in the stock HAL.
+ */
+#define MATCH_RETRY_FAILURES (2)
+#define MATCH_RETRY_SUCCESSES (2)
 
 #define FINGERPRINT_ERROR_HW_UNAVAILABLE (1)
 #define FINGERPRINT_ERROR_UNABLE_TO_PROCESS (2)

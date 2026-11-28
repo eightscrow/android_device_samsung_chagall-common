@@ -336,6 +336,49 @@ int vcs_start_capture(void *vdev, time_t t) {
     return 0;
 }
 
+/* Whether the next match of group gid uses the retry mode. */
+static bool vcs_match_retry(uint32_t gid) {
+    bool retry;
+
+    pthread_mutex_lock(&tz.lock);
+    if (tz.match_gid != gid) {
+        tz.match_gid = gid;
+        tz.match_failures = 0;
+        tz.match_successes = 0;
+    }
+    retry = tz.match_failures > MATCH_RETRY_FAILURES;
+    pthread_mutex_unlock(&tz.lock);
+    return retry;
+}
+
+/*
+ * Counts a whole identification of group gid. A rejection counts towards
+ * the retry mode and ends a run of accepted ones. An accepted one outside
+ * the retry mode clears the rejections; in the retry mode only a run of
+ * accepted ones does.
+ */
+static void vcs_count_match(uint32_t gid, bool retry, bool matched) {
+    pthread_mutex_lock(&tz.lock);
+    if (tz.match_gid != gid) {
+        pthread_mutex_unlock(&tz.lock);
+        return;
+    }
+    if (!matched) {
+        if (tz.match_failures < UINT32_MAX) {
+            tz.match_failures++;
+        }
+        tz.match_successes = 0;
+    } else {
+        if (tz.match_successes < UINT32_MAX) {
+            tz.match_successes++;
+        }
+        if (!retry || tz.match_successes > MATCH_RETRY_SUCCESSES) {
+            tz.match_failures = 0;
+        }
+    }
+    pthread_mutex_unlock(&tz.lock);
+}
+
 /*
  * The trustlet reads a template's header and embedded lengths before it
  * checks them against the bytes it was given, and one bad candidate fails
@@ -376,6 +419,7 @@ void* vcs_authenticate(void* vdev) {
     int fingerindex = 0;
     uint32_t index = 0;
     template_snapshot_t snap;
+    bool retry = false;
 
     tz.fp_wsm->cmd = vfmVendorDefinedOperation;
     tz.fp_wsm->vendor_cmd = vendorUnknown0;
@@ -409,6 +453,8 @@ void* vcs_authenticate(void* vdev) {
             tz.fp_wsm->cmd_custom[i].len = snap.len[i];
             tz.fp_wsm->cmd_custom[i].addr = tz.g_ext_addrs.input_addr + snap.offset[i];
         }
+        retry = vcs_match_retry(snap.gid);
+        ((uint32_t*)(tz.g_addrs.input_buf))[4] = retry ? 1 : 0;
         tz.fp_wsm->output.len = 0x5c;
         tz.fp_wsm->output.addr = tz.g_addrs.output_addr;
         tz.fp_wsm->ext_output.len = FINGER_DATA_MAX_LENGTH;
@@ -420,6 +466,7 @@ void* vcs_authenticate(void* vdev) {
             goto out;
         }
         if (tz.fp_wsm->return_code != 0) {
+            vcs_count_match(snap.gid, retry, false);
             send_acquired_notice(vdev, 0);
             send_rejected_notice(vdev);
             continue;
@@ -450,6 +497,7 @@ void* vcs_authenticate(void* vdev) {
             memcmp(tz.g_addrs.output_buf, PAYLOAD_IDENTITY, sizeof(PAYLOAD_IDENTITY)) != 0) {
             ALOGE("vfmPayloadRelease failed: result %u, %u bytes", tz.fp_wsm->return_code,
                   tz.fp_wsm->output.len);
+            vcs_count_match(snap.gid, retry, false);
             fingerindex = 0;
             send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
             goto out;
@@ -460,6 +508,7 @@ void* vcs_authenticate(void* vdev) {
             send_error_notice(vdev, FINGERPRINT_ERROR_UNABLE_TO_PROCESS);
             goto out;
         }
+        vcs_count_match(snap.gid, retry, true);
         break;
     }
 out:
